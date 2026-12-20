@@ -70,7 +70,7 @@ async function fetchImages(shots:Panel[]){
   return {images,cleanup:()=>urls.forEach(u=>URL.revokeObjectURL(u))};
  }catch(e){urls.forEach(u=>URL.revokeObjectURL(u));throw e}
 }
-function supportedFormat(){
+function supportedFormat():{mime:string;extension:"mp4"|"webm"}|null{
  if(typeof MediaRecorder==="undefined")return null;
  const mp4=["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4;codecs=avc1.42E01E","video/mp4"];
  const webm=["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
