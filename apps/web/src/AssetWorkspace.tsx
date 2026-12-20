@@ -2,6 +2,7 @@ import {useEffect,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
 import {workflow,downloadJson} from "./WorkflowClient";
+import BrowserAnimationStudio from "./BrowserAnimationStudio";
 import type {Artifact,ArtifactRole,Shot} from "./WorkflowClient";
 
 const roles:Record<ArtifactRole,string>={
@@ -81,13 +82,14 @@ export default function AssetWorkspace({episodes}:{episodes:Episode[]}){
  return <div className="content-container pipeline-workspace">
   <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / FREE-FIRST PRODUCTION</p>
    <h1>Asset & Animation Studio.</h1>
-   <p className="subtitle">Import locally produced scenes, voice acting, music, thumbnails and finished video. No AI generation charge.</p>
+   <p className="subtitle">Produce a motion-comic in your browser, or import original clips and audio. Review all private assets before release.</p>
   </div><button className="secondary" onClick={()=>void refresh()} disabled={Boolean(busy)}>Refresh assets</button></div>
-  <div className="production-banner"><strong>LOCAL-FIRST PIPELINE</strong>
-   <span>ComfyUI / FFmpeg / recorded media</span><span>Private storage</span>
+  <div className="production-banner"><strong>BROWSER-FIRST PRODUCTION</strong>
+   <span>Built-in motion-comic renderer · local tools optional</span><span>Private storage</span>
    <span>Human approval required</span></div>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
+  <BrowserAnimationStudio episodes={episodes}/>
   <div className="production-grid">
    <section className="production-panel" data-tour="asset-import">
     <p className="eyebrow">01 / SELECT EPISODE</p>
@@ -147,8 +149,8 @@ export default function AssetWorkspace({episodes}:{episodes:Episode[]}){
    </section>
   </div>
   <section className="production-panel pipeline-local-guide">
-   <p className="eyebrow">04 / LOCAL ANIMATION & VIDEO ASSEMBLY</p><h2>Build the finished episode without an AI API</h2>
-   <p className="muted">Generate or animate each scene locally (or create it manually), export numbered MP4 files, and combine them on your computer using FFmpeg. The backend only stores and reviews finished assets—it does not run local GPU processes.</p>
+   <p className="eyebrow">04 / LOCAL ANIMATION & VIDEO ASSEMBLY</p><h2>Optional offline production fallback</h2>
+   <p className="muted">The browser renderer above creates a draft video without desktop installation. This offline workflow is optional for advanced edits, more motion, or browser codec limitations. It is not required to test the current episode.</p>
    <div className="pipeline-steps">
     <div><strong>1. Create shots</strong><p>Use approved storyboard frames, imported artwork, ComfyUI, video editors or motion graphics.</p></div>
     <div><strong>2. Record or synthesize audio</strong><p>Import narration, dialogue, music and sound effects. Confirm licenses and mixes.</p></div>
