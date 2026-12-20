@@ -3,6 +3,11 @@ import type {Episode} from "./lib/supabase";
 import {workflow} from "./WorkflowClient";
 import type {Artifact,ReleasePackage} from "./WorkflowClient";
 
+const pilotMetadata={
+ title:"The Tryout | Episode 1 — They Said He Was Too Old 🏈 #Shorts",
+ description:"After a grueling warehouse shift, 29-year-old Marcus Reed gets one shot at proving he belongs with the Bay City Ironhawks. A brutal tryout. One breakthrough run. And a decision that could change everything.\n\nTHE LATE BLOOM — Episode 1: THE TRYOUT\nAn original fictional sports motion-comic series by Tunnel Walk Media.\n\n#Shorts #SportsAnime #Football #AnimatedSeries #TheLateBloom",
+ tags:"The Tryout, The Late Bloom, Tunnel Walk Media, football animation, sports anime, animated series, football short, Marcus Reed, Bay City Ironhawks, YouTube Shorts"
+};
 const attestations={
  music_rights_confirmed:"I own or have permission to use all music, SFX, dialogue and other third-party content.",
  likeness_rights_confirmed:"All characters and assets are original or appropriately licensed; no unauthorized real likenesses.",
@@ -44,7 +49,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
      captions_checked:p.captions_checked,thumbnail_checked:p.thumbnail_checked,
      creator_reviewed:p.creator_reviewed});
    }else{
-    setForm({...base,title:(data.episode?.title??"Episode")+" | Tunnel Walk Media"});
+    setForm({...base,...(episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?pilotMetadata:{title:(data.episode?.title??"Episode")+" | Tunnel Walk Media"}),youtube_visibility:"private"});
    }
   }catch(e){setError(e instanceof Error?e.message:String(e))}
  }
@@ -106,6 +111,12 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
   <div className="production-grid">
    <section className="production-panel" data-tour="publishing-metadata">
     <p className="eyebrow">01 / YOUTUBE METADATA</p><h2>Upload package</h2>
+    {episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"&&<div className="production-message">
+     <strong>Episode 1 publishing preparation</strong>
+     <p>A proposed title, description and tags have been prefilled for your review. The first upload is set to <strong>Private</strong>. Choose only the newly rendered, approved 50-second clean-dialogue MP4—not the original motion-comic draft. Nothing will be saved, approved or posted until you take the corresponding actions.</p>
+     {!assets.some(a=>a.role==="master_video"&&a.name.includes("Clean Dialogue Mix")&&a.status==="approved")&&
+      <p><strong>Waiting on final master:</strong> Save the latest render in Assets & Animation and approve that asset before preparing your release package.</p>}
+    </div>}
     <label className="field-label" htmlFor="youtube-title">VIDEO TITLE (MAX 100)</label>
     <input id="youtube-title" maxLength={100} disabled={!editable} value={form.title}
      onChange={e=>setForm({...form,title:e.target.value})}/>
