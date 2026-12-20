@@ -13,7 +13,7 @@ type Shot={
 };
 type Production={image_ready:boolean;model:string|null;can_produce:boolean;can_approve:boolean;
  pilot_image_jobs:number;estimate_usd:number;monthly_estimated_usd:number};
-type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string};upload?:{id:string;path:string;token:string}};
+type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string};upload?:{id:string;path:string;token:string};resume_pending?:boolean};
 async function action(method:"GET"|"POST",body?:Record<string,unknown>){
  if(!supabase)throw Error("Backend unavailable");
  const {data,error}=await supabase.functions.invoke("storyboard-pipeline",{method,...(body?{body}:{})});
@@ -138,11 +138,14 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
       throw Error("Frame "+(idx+1)+" must be under 5 MB after splitting.");
      const start=await action("POST",{action:"init_manual_panel",shot_id:shot.id,
       mime_type:"image/jpeg",size_bytes:blob.size});
-     if(!start.upload)throw Error("Private upload token not issued for frame "+(idx+1));
-     const {error:upError}=await supabase.storage.from("production-private")
-      .uploadToSignedUrl(start.upload.path,start.upload.token,blob,
-       {contentType:"image/jpeg",upsert:false});
-     if(upError)throw Error("Frame "+(idx+1)+" upload failed: "+upError.message);
+     if(!start.upload)throw Error("Private upload request not initialized for frame "+(idx+1));
+     if(!start.resume_pending){
+      if(!start.upload.token)throw Error("Private upload token not issued for frame "+(idx+1));
+      const {error:upError}=await supabase.storage.from("production-private")
+       .uploadToSignedUrl(start.upload.path,start.upload.token,blob,
+        {contentType:"image/jpeg",upsert:false});
+      if(upError)throw Error("Frame "+(idx+1)+" upload failed: "+upError.message);
+     }
      await action("POST",{action:"complete_manual_panel",upload_id:start.upload.id});
      completed++;
      setNotice("Imported "+completed+" of six frames privately. No images approved or published.");
