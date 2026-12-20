@@ -165,7 +165,8 @@ async function invokeClaude(prompt:string, maxTokens:number) {
      response.status===404?"Configured Claude model unavailable to this workspace.":
      response.status===400?"Provider rejected parameters or prompt; check model configuration.":
      "Claude request failed; inspect provider diagnostics.";
-   throw Error("Anthropic HTTP "+response.status+" ("+code+"). "+msg);
+   const safeDetail=String(err.message??"").replace(/sk-ant-[a-z0-9_-]+/gi,"[redacted]").slice(0,260);
+   throw Error("Anthropic HTTP "+response.status+" ("+code+"). "+(safeDetail||msg));
  }
  const blocks=Array.isArray(body.content)?body.content as Array<Record<string,unknown>>:[];
  const output=blocks.filter(b=>b.type==="text"&&typeof b.text==="string").map(b=>b.text as string).join("\n");

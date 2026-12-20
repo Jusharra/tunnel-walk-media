@@ -46,7 +46,24 @@ async function checkAnthropic(model:string|null){
    headers:{"x-api-key":anthropicKey,"anthropic-version":"2026-10-21"},
    signal:AbortSignal.timeout(12000)
   });
-  if(response.ok)return {configured:true,available:true,status:"available",model};
+  if(response.ok){
+   let validation:{status:string;input_tokens?:number;detail?:string}={status:"not_run"};
+   try{
+    const probe=await fetch("https://api.anthropic.com/v1/messages/count_tokens",{
+      method:"POST",
+      headers:{"x-api-key":anthropicKey,"anthropic-version":"2026-10-21","content-type":"application/json"},
+      body:JSON.stringify({model,system:"You are the head scriptwriter at Tunnel Walk Media.",messages:[{role:"user",content:"Draft an original 45-second football episode script."}],output_config:{effort:"low"}}),
+      signal:AbortSignal.timeout(12000)
+    });
+    const body=await probe.json().catch(()=>({})) as Record<string,unknown>;
+    if(probe.ok)validation={status:"valid",input_tokens:Number(body.input_tokens??0)};
+    else{
+      const err=(body.error&&typeof body.error==="object"?body.error:{}) as Record<string,unknown>;
+      validation={status:"provider_http_"+probe.status,detail:String(err.message??err.type??"Provider rejected request").replace(/sk-ant-[a-z0-9_-]+/gi,"[redacted]").slice(0,230)};
+    }
+   }catch{validation={status:"validation_unreachable"};}
+   return {configured:true,available:true,status:"available",model,request_validation:validation};
+  }
   const status=response.status===401?"invalid_credentials":response.status===403?"permission_denied":
     response.status===404?"model_not_available":response.status===429?"provider_rate_limit":
     "provider_http_"+response.status;
