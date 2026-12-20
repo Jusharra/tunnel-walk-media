@@ -185,17 +185,41 @@ Deno.serve(async(req:Request)=>{
       const url=new URL(req.url);
       const episodeId=url.searchParams.get("episode_id");
       let query=admin.from("production_jobs")
-        .select("id,episode_id,job_type,run_mode,state,provider,model_id,attempts,cost_usd,estimated_cost_usd,prompt_text,output_text,error_details,input_snapshot,usage_tokens,result,created_at,completed_at")
+        .select("id,episode_id,job_type,run_mode,state,provider,model_id,attempts,cost_usd,estimated_cost_usd,input_version,prompt_text,output_text,error_details,input_snapshot,usage_tokens,result,created_at,completed_at")
         .order("created_at",{ascending:false}).limit(60);
       if(episodeId) query=query.eq("episode_id",episodeId);
       const {data,error}=await query;
       if(error)throw Error("Unable to list production jobs");
-      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,text_provider:"anthropic",text_model:ANTHROPIC_MODEL||null,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd,monthly_estimated_usd:cfg.monthly_estimated_usd,pilot_max_text_jobs:cfg.pilot_max_text_jobs,can_authorize_script_retry:who.role==="owner"}});
+      const {data:reviews, error:reviewsError}=await admin.from("script_reviews")
+        .select("id,job_id,episode_id,decision,review_note,source_version,created_at")
+        .order("created_at",{ascending:false}).limit(60);
+      if(reviewsError)throw Error("Unable to load script review history");
+      return reply(req,{jobs:data,reviews:reviews??[],production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,text_provider:"anthropic",text_model:ANTHROPIC_MODEL||null,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd,monthly_estimated_usd:cfg.monthly_estimated_usd,pilot_max_text_jobs:cfg.pilot_max_text_jobs,can_authorize_script_retry:who.role==="owner",can_review_scripts:["owner","editor"].includes(who.role)}});
     }
     if(req.method!=="POST") return reply(req,{error:"Method not allowed"},405);
     if(!["owner","editor","producer"].includes(who.role)) return reply(req,{error:"Production role required"},403);
     let input:Record<string,unknown>;
     try{input=await req.json();}catch{return reply(req,{error:"Invalid JSON"},400);}
+    if(input.action==="review_script"){
+      if(!["owner","editor"].includes(who.role))
+        return reply(req,{error:"Owner or editor role required for script editorial approval"},403);
+      const jobId=String(input.job_id??"");
+      const version=Number(input.episode_version);
+      const decision=String(input.decision??"");
+      const note=typeof input.note==="string"?input.note.trim():"";
+      if(!/^[a-f0-9-]{36}$/i.test(jobId)||!Number.isSafeInteger(version)||
+        !["approved","revision_requested","rejected"].includes(decision)||note.length>2000)
+        return reply(req,{error:"Invalid editorial review payload"},400);
+      if(decision!=="approved"&&note.length<10)
+        return reply(req,{error:"Please provide at least ten characters explaining the requested changes"},400);
+      // All state changes and the original-script snapshot are committed atomically.
+      // The DB enforces completeness, version locking, and one decision per generated job.
+      const {data,error}=await admin.rpc("review_generated_script",{
+        p_job_id:jobId,p_version:version,p_decision:decision,p_actor:who.id,p_note:note||null
+      });
+      if(error)return reply(req,{error:error.message},409);
+      return reply(req,{review:data});
+    }
     if(input.action==="authorize_script_retry"){
       if(who.role!=="owner")return reply(req,{error:"Owner role required to authorize additional estimated spending"},403);
       if(input.confirm_extra_estimated_usd!==0.5) return reply(req,{error:"Explicit $0.50 estimated spending authorization required"},400);
