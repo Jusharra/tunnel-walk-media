@@ -3,7 +3,7 @@ import {supabase} from "./lib/supabase";
 import MediaStudio from "./MediaStudio";
 import ProviderHealth from "./ProviderHealth";
 import type {Episode} from "./lib/supabase";
-type Job={id:string;episode_id:string;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string};
+type Job={id:string;episode_id:string;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string;result?:{quality_status?:string;quality_reason?:string;stop_reason?:string}|null};
 type Settings={ai_enabled:boolean;provider_ready:boolean;text_provider?:string;text_model?:string};
 async function request(method:"GET"|"POST",body?:object){
  if(!supabase)throw Error("Backend unavailable");
@@ -33,10 +33,11 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
    catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy("")}
  }
  async function run(job:Job){setBusy(job.id);setError("");setMessage("");
-   try{const r=await request("POST",{action:"execute",job_id:job.id});if(r.job)setSelected(r.job);setMessage("Output saved. Nothing was published or changed in the episode.");await refresh()}
+   try{const r=await request("POST",{action:"execute",job_id:job.id});if(r.job)setSelected(r.job);setMessage(r.job?.result?.quality_status==="incomplete"?"Output was truncated and is flagged for revision. Nothing was published.":"Output saved. Nothing was published or changed in the episode.");await refresh()}
    catch(e){setError(e instanceof Error?e.message:String(e));await refresh()}finally{setBusy("")}
  }
  const ready=Boolean(settings?.ai_enabled&&settings?.provider_ready);
+ const formatState=(job:Job)=>job.result?.quality_status==="incomplete"?"Incomplete — review blocked":job.state.replaceAll("_"," ");
  const pilot=episodes.find(e=>e.title==="The Tryout");
  const pilotApproved=pilot?.stage==="producing";
  return <div className="content-container production-page"><div className="page-top"><div><p className="eyebrow">TUNNEL WALK / CREATIVE SYSTEM</p><h1>Production Engine.</h1><p className="subtitle">Queue original scripts, storyboard briefs, video prompts, and continuity audits.</p></div><button className="secondary" onClick={()=>void refresh()}>Refresh</button></div>
@@ -48,9 +49,14 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
  <p className="production-tip">Outputs are saved separately and require review. For paid Claude testing, The Tryout must have story and production approvals. All other episodes stay in preview-only mode. This screen cannot publish or render video.</p>
  <button className="primary" disabled={!episodeId||Boolean(busy)} onClick={()=>void queue()}>{busy==="queue"?"Queuing…":"Queue Production Job"}</button></section>
  <section className="production-panel"><p className="eyebrow">02 / JOB QUEUE</p><h2>Recent jobs <span className="count-pill">{jobs.length}</span></h2>
- {!jobs.length?<p className="muted">Queue a production brief to get started.</p>:<div className="production-list">{jobs.map(j=><div className="production-job" key={j.id}><button onClick={()=>setSelected(j)}><strong>{tasks.find(t=>t[0]===j.job_type)?.[1]??j.job_type}</strong><small>{episodes.find(e=>e.id===j.episode_id)?.title??"Episode"} · {j.run_mode==="prompt_preview"?"Creative brief":"AI draft"}</small></button><span>{j.state.replaceAll("_"," ")}</span>{j.state==="failed"&&j.error_details&&<small className="production-job-error" title={j.error_details}>{j.error_details}</small>}{j.state==="queued"&&<button className="production-run" disabled={Boolean(busy)} onClick={()=>void run(j)}>{busy===j.id?"Running…":"Run"}</button>}</div>)}</div>}</section></div>
+ {!jobs.length?<p className="muted">Queue a production brief to get started.</p>:<div className="production-list">{jobs.map(j=><div className="production-job" key={j.id}><button onClick={()=>setSelected(j)}><strong>{tasks.find(t=>t[0]===j.job_type)?.[1]??j.job_type}</strong><small>{episodes.find(e=>e.id===j.episode_id)?.title??"Episode"} · {j.run_mode==="prompt_preview"?"Creative brief":"AI draft"}</small></button><span>{formatState(j)}</span>{j.state==="failed"&&j.error_details&&<small className="production-job-error" title={j.error_details}>{j.error_details}</small>}{j.state==="queued"&&<button className="production-run" disabled={Boolean(busy)} onClick={()=>void run(j)}>{busy===j.id?"Running…":"Run"}</button>}</div>)}</div>}</section></div>
  {(error||message)&&<div role="status" className={error?"error-box":"production-message"}>{error||message}</div>}
- {selected&&<section className="production-panel production-output"><div className="production-output-heading"><div><p className="eyebrow">03 / OUTPUT</p><h2>{tasks.find(t=>t[0]===selected.job_type)?.[1]} · {selected.state.replaceAll("_"," ")}</h2></div><button className="secondary" onClick={()=>setSelected(null)}>Close</button></div>
+ {selected&&<section className="production-panel production-output"><div className="production-output-heading"><div><p className="eyebrow">03 / OUTPUT</p><h2>{tasks.find(t=>t[0]===selected.job_type)?.[1]} · {formatState(selected)}</h2></div><button className="secondary" onClick={()=>setSelected(null)}>Close</button></div>
+ {selected.result?.quality_status==="incomplete"&&<div role="alert" className="error-box">
+    <strong>Incomplete generation — do not approve or send to artwork.</strong><p>{selected.result.quality_reason??"The script is missing its ending."}</p>
+    <p>The original text is preserved below for editorial reference. No additional paid generation occurs automatically.</p>
+   </div>}
+ {selected.result?.quality_status==="complete"&&<p className="production-message">Complete draft detected; editorial approval is still required.</p>}
  {selected.run_mode==="prompt_preview"&&<p className="muted">This is a creative prompt assembled from canon, not generated by an AI model.</p>}
  {selected.output_text?<><pre>{selected.output_text}</pre><button className="secondary" onClick={()=>void navigator.clipboard.writeText(selected.output_text||"")}>Copy Output</button></>:<p className="muted">{selected.error_details||"Queue this job, then click Run."}</p>}</section>}<MediaStudio episodes={episodes}/></div>;
 }

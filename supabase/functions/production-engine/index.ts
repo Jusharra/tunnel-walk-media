@@ -63,7 +63,7 @@ async function buildPrompt(episodeId: string, type: Kind) {
     ? await admin.from("story_arcs").select("title,summary,direction,season").eq("id",ep.arc_id).maybeSingle()
     : { data: null };
   const instructions: Record<Kind,string> = {
-    script_draft: "Write an original, cinematic 35-60 second short-form episode draft with HOOK, 4-6 scenes, sparse dialogue, visual directions, off-field emotional stakes, and a closing cliffhanger. Keep characters consistent. Mark all dialogue fictional.",
+    script_draft: "Produce a COMPLETE 45-55 second original vertical 9:16 episode script. Start IMMEDIATELY with HOOK (0:00-0:04), then SCENE 1 through SCENE 5 (or SCENE 4 if needed), with nonoverlapping timestamps ending at 0:50 approximately. Each scene must include one concise visual/camera action, optional SFX, and no more than two short dialogue lines. Scenes must show off-field stakes, tryout setback, dramatic scrimmage payoff, and a final unresolved cliffhanger. Place continuity flags AFTER the whole script, at most 3 brief points. DO NOT include long preambles or continuity audits before the scenes. End with the exact separate line END_OF_SCRIPT. Prioritize a full beginning-to-end story over commentary. All dialogue fictional.",
     storyboard_draft: "Produce a shot-by-shot webtoon storyboard: six vertical 9:16 panels. For each panel include framing, recurring-character look, action, lighting, caption/dialogue, and a continuity checklist. This is text direction, not generated images.",
     video_prompt: "Write a production-ready original 15-20 second vertical 9:16 animated-video shot list with timestamped cuts, precise camera moves, lighting, character/jersey continuity, ambient audio, and negative constraints. Do not claim video was rendered.",
     continuity_review: "Audit this episode against the provided world bible and story arc. Identify character, jersey, timeline, locations, plot repetition, and visual continuity risks. Return findings with severity and recommended corrections; never fabricate a passing score.",
@@ -171,7 +171,7 @@ async function invokeClaude(prompt:string, maxTokens:number) {
  const blocks=Array.isArray(body.content)?body.content as Array<Record<string,unknown>>:[];
  const output=blocks.filter(b=>b.type==="text"&&typeof b.text==="string").map(b=>b.text as string).join("\n");
  if(!output)throw Error("Claude response contained no usable script text; check provider usage before retrying.");
- return {text:output,usage:body.usage??null,model:body.model??ANTHROPIC_MODEL};
+ return {text:output,usage:body.usage??null,model:body.model??ANTHROPIC_MODEL,stop_reason:String(body.stop_reason??"unknown")};
 }
 
 Deno.serve(async(req:Request)=>{
@@ -185,7 +185,7 @@ Deno.serve(async(req:Request)=>{
       const url=new URL(req.url);
       const episodeId=url.searchParams.get("episode_id");
       let query=admin.from("production_jobs")
-        .select("id,episode_id,job_type,run_mode,state,provider,model_id,attempts,cost_usd,estimated_cost_usd,prompt_text,output_text,error_details,input_snapshot,usage_tokens,created_at,completed_at")
+        .select("id,episode_id,job_type,run_mode,state,provider,model_id,attempts,cost_usd,estimated_cost_usd,prompt_text,output_text,error_details,input_snapshot,usage_tokens,result,created_at,completed_at")
         .order("created_at",{ascending:false}).limit(60);
       if(episodeId) query=query.eq("episode_id",episodeId);
       const {data,error}=await query;
@@ -257,18 +257,30 @@ Deno.serve(async(req:Request)=>{
         const refreshed=await buildPrompt(job.episode_id,job.job_type as Kind);
         // For preview: output is a ready-to-use creative brief, not AI-generated material.
         const generated=job.run_mode==="anthropic_text"
-          ? await invokeClaude(refreshed.prompt,Math.min(2200,Math.max(400,Number(cfg.max_output_tokens??1800))))
-          : {text:refreshed.prompt,usage:null,model:null};
+          ? await invokeClaude(refreshed.prompt,Math.min(3600,Math.max(400,Number(cfg.max_output_tokens??3200))))
+          : {text:refreshed.prompt,usage:null,model:null,stop_reason:"preview"};
+        const isPaid=job.run_mode==="anthropic_text";
+        const finished=isPaid && job.job_type==="script_draft"
+          ? generated.stop_reason==="end_turn" && /\bEND_OF_SCRIPT\b\s*$/m.test(generated.text.trim())
+            && /\bHOOK\b/i.test(generated.text) && /\bSCENE\s*4\b/i.test(generated.text)
+            && /cliffhanger|final|end beat/i.test(generated.text)
+          : !isPaid || generated.stop_reason==="end_turn";
+        const qaStatus=isPaid?(finished?"complete":"incomplete"):"preview";
+        const qaReason=!finished
+          ? generated.stop_reason==="max_tokens"?"Anthropic stopped at the output token limit."
+            : "The complete-script marker, ending scenes, or natural completion signal is missing."
+          : null;
         const {data,error}=await admin.from("production_jobs").update({
-          state:job.run_mode==="anthropic_text"?"needs_review":"completed",
+          state:isPaid?"needs_review":"completed",
+          result:{quality_status:qaStatus,quality_reason:qaReason,stop_reason:generated.stop_reason,needs_editorial_review:true},
           prompt_text:refreshed.prompt,output_text:generated.text,usage_tokens:generated.usage,
           model_id:generated.model,completed_at:new Date().toISOString(),
           updated_at:new Date().toISOString(),
         }).eq("id",id).select("id,state,run_mode,output_text,usage_tokens").single();
         if(error)throw Error("Could not persist job output");
         await admin.from("workflow_events").insert({episode_id:job.episode_id,job_id:id,event_type:"production_completed",
-          detail:{actor:who.id,mode:job.run_mode,review_required:job.run_mode==="anthropic_text"}});
-        return reply(req,{job:data});
+          detail:{actor:who.id,mode:job.run_mode,review_required:isPaid,quality_status:qaStatus}});
+        return reply(req,{job:{...data,result:{quality_status:qaStatus,quality_reason:qaReason,stop_reason:generated.stop_reason}}});
       }catch(error){
         const message=error instanceof Error?error.message:"Unknown provider failure";
         await admin.from("production_jobs").update({state:"failed",error_details:message.slice(0,300),
