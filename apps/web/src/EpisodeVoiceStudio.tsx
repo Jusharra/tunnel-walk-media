@@ -74,8 +74,7 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
   setBusy("recording");setError("");setNotice("");
   try{
    const {key,blob,mime}=recordedClip;
-   const init=await voiceRequest(episodeId,{action:"init_recording",cue_key:key,mime_type:mime,size_bytes:blob.size})
-    as VoiceLibrary&{upload?:{id:string;path:string;token:string}};
+   const init=(await voiceRequest(episodeId,{action:"init_recording",cue_key:key,mime_type:mime,size_bytes:blob.size})) as VoiceLibrary&{upload?:{id:string;path:string;token:string}};
    if(!init.upload)throw Error("Private microphone upload could not be initialized");
    const {error:uploadError}=await supabase.storage.from("production-private")
     .uploadToSignedUrl(init.upload.path,init.upload.token,blob,{contentType:mime,upsert:false});
