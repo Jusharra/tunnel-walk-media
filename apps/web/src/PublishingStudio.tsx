@@ -51,7 +51,9 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
  useEffect(()=>{void refresh()},[episodeId]);
  async function submit(label:string,body:Record<string,unknown>,message:string){
   setBusy(label);setError("");setNotice("");
-  try{await workflow("POST",episodeId,body);setNotice(message);await refresh();}
+  try{await workflow("POST",episodeId,body);setNotice(message);await refresh();
+   if(["request_release_review","mark_published"].includes(String(body.action)))
+    window.dispatchEvent(new Event("tunnel-walk-episodes-changed"));}
   catch(e){setError(e instanceof Error?e.message:String(e))}
   finally{setBusy("")}
  }

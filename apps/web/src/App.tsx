@@ -135,6 +135,8 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
    finally{setLoading(false)}
  },[]);
  useEffect(()=>{void refresh()},[refresh]);
+ useEffect(()=>{const update=()=>void refresh();window.addEventListener("tunnel-walk-episodes-changed",update);
+  return()=>window.removeEventListener("tunnel-walk-episodes-changed",update)},[refresh]);
  const awaiting=useMemo(()=>episodes.filter(e=>Boolean(reviewStages[e.stage])),[episodes]);
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
  return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading}>
