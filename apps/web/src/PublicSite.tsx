@@ -1,3 +1,4 @@
+import FanGame from "./FanGame";
 import Cast from "./Cast";
 import { releases, ReleaseCard, Screening } from "./Releases";
 import { useEffect, useState } from "react";
@@ -11,7 +12,6 @@ const destinations=[{name:"Football",slug:"football",status:"NOW BUILDING",mark:
 export default function PublicSite({path,navigate,signedIn,isAdmin,signOut}:Props){
  const [menu,setMenu]=useState(false),[episodes,setEpisodes]=useState<PublicEpisode[]>([]);
  const [loading,setLoading]=useState(true);
- const [fanPick,setFanPick]=useState<string|null>(null);
  const [playRequest,setPlayRequest]=useState("");
  const catalog=[...releases,...episodes.map(ep=>({
    slug:ep.id,series:"The Late Bloom",title:ep.title,episodeNumber:ep.episode_number,
@@ -53,17 +53,7 @@ export default function PublicSite({path,navigate,signedIn,isAdmin,signOut}:Prop
      </section><div className="tw-live-strip" role="note"><span className="tw-live-indicator"/><strong>THE LATE BLOOM · EPISODE 01</strong><span>THE TRYOUT — NOW PLAYING</span><button onClick={()=>watch()}>WATCH NOW <ArrowRight size={16}/></button></div>
      <section className="public-section"><div className="public-section-heading"><div><span className="public-kicker">01 / THE ARENA</span><h2>PICK YOUR <em>WORLD.</em></h2></div><button className="text-link" onClick={()=>go("/sports")}>ALL SPORTS <ArrowRight size={16}/></button></div><div className="sport-grid tw-arena-grid">{destinations.map(d=><button key={d.slug} className={d.slug==="football"?"sport-tile featured":"sport-tile"} onClick={()=>go("/sports/"+d.slug)}><span className="sport-number">{d.mark}</span><span className="sport-tile-bottom"><span><small>{d.status}</small><strong>{d.name}</strong></span><ArrowRight size={22}/></span></button>)}</div></section>
      <section className="feature-original"><div className="feature-label"><span className="public-kicker">02 / ORIGINAL SERIES</span><h2>EVERY LEGEND<br/>STARTS <em>SOMEWHERE.</em></h2><p>At 29, Marcus Reed has one shot to prove he belongs. The odds are against him. The world is watching.</p><button className="public-primary" onClick={()=>go("/originals/the-late-bloom")}>DISCOVER THE LATE BLOOM <ArrowRight size={17}/></button></div><div className="feature-art"><div className="feature-art-inner"><span>THE<br/>LATE<br/><em>BLOOM</em></span><small>AN ORIGINAL FOOTBALL UNIVERSE</small></div></div></section>
-     <section className="tw-fan-zone" aria-label="The Late Bloom interactive fan challenge">
- <div className="tw-fan-copy"><span className="public-kicker">03 / FAN EXPERIENCE · INTERACTIVE DEMO</span><h2>YOU MAKE<br/><em>THE CALL.</em></h2>
- <p>Fourth and one. Marcus has one shot to prove he belongs. Call the play and reveal what might happen next.</p>
- <span className="tw-demo-note">STORY MODE PREVIEW · LOCAL ONLY · NO VOTES RECORDED</span></div>
- <div className="tw-play-call"><div className="tw-scoreboard"><span>IRONHAWKS 00</span><span>4TH & 01</span><span>00:08</span></div>
- <div className="tw-field-lines" aria-hidden="true"><span>10</span><span>20</span><span>30</span><span>40</span></div>
- <strong className="tw-call-label">WHAT'S THE PLAY?</strong>
- <div className="tw-play-buttons">{["CUT INSIDE","BREAK OUTSIDE","GO DEEP"].map(p=>
-  <button key={p} className={fanPick===p?"active":""} onClick={()=>setFanPick(p)} aria-pressed={fanPick===p}>{p}<ArrowRight size={15}/></button>)}</div>
- <div className="tw-call-result" role="status">{fanPick==="CUT INSIDE"?"THE LINE COLLAPSES. MARCUS FIGHTS FOR EVERY INCH.":fanPick==="BREAK OUTSIDE"?"OPEN FIELD. ONE CUT. EVERYTHING CHANGES.":fanPick==="GO DEEP"?"A RISKY CALL. THE CROWD HOLDS ITS BREATH.":"SELECT A PLAY TO REVEAL YOUR SCENARIO."}</div></div>
- </section>
+     <FanGame/>
      <section className="public-bottom"><span>THE GAME IS JUST THE BEGINNING.</span><h2>YOUR SEAT IS WAITING.</h2><button className="public-ghost" onClick={()=>go("/originals")}>EXPLORE ORIGINALS <ArrowRight size={16}/></button></section></>:
     <main className="interior-public"><span className="public-kicker">TUNNEL WALK MEDIA / {path.replaceAll("/"," ").trim().toUpperCase()||"NETWORK"}</span>
     {path==="/sports"?<><h1>EVERY SPORT.<br/><em>ANOTHER WORLD.</em></h1><p>Choose your arena. Original universes emerge here, one story at a time.</p><div className="sport-grid">{destinations.map(d=><button key={d.slug} className="sport-tile" onClick={()=>go("/sports/"+d.slug)}><span className="sport-number">{d.mark}</span><span className="sport-tile-bottom"><span><small>{d.status}</small><strong>{d.name}</strong></span><ArrowRight size={20}/></span></button>)}</div></>:
