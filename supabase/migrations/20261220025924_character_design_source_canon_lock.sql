@@ -1,0 +1,1 @@
+alter table public.character_designs add column if not exists source_canon_version integer not null default 1 check(source_canon_version>0); create index if not exists character_designs_source_version on public.character_designs(entity_id,source_canon_version);
