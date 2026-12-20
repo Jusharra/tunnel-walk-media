@@ -52,14 +52,52 @@ Deno.serve(async req=>{
    await db.from("workflow_events").insert({episode_id:id,event_type:"voice_asset_reviewed",detail:{actor:user.id,asset_id:aid,decision,cue_key:asset.provenance.cue_key}});
    return send(req,{decision,asset_id:aid});
   }
+  if(action==="init_recording"){
+   const cue=cues.find(c=>c.key===input.cue_key);
+   const mime=String(input.mime_type??"");
+   const size=Number(input.size_bytes);
+   if(!cue||!["audio/webm","audio/ogg"].includes(mime)||!Number.isSafeInteger(size)||size<512||size>5000000)
+    return send(req,{error:"Supported recordings are WebM/OGG under 5 MB"},400);
+   const assetId=crypto.randomUUID();
+   const path=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.key+"/"+assetId+(mime==="audio/ogg"?".ogg":".webm");
+   const {data:token,error}=await db.storage.from(bucket).createSignedUploadUrl(path);
+   if(error||!token?.token)throw Error("Could not initialize private voice recording");
+   return send(req,{upload:{id:assetId,path,token:token.token,mime_type:mime,size_bytes:size}},201);
+  }
+  if(action==="complete_recording"){
+   const path=String(input.path??""),size=Number(input.size_bytes),cue=cues.find(c=>c.key===input.cue_key);
+   const mimetype=String(input.mime_type??"");
+   if(!cue||!["audio/webm","audio/ogg"].includes(mimetype)||!Number.isSafeInteger(size)||size<512||size>5000000)
+    return send(req,{error:"Invalid recorded voice metadata"},400);
+   const prefix=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.key+"/";
+   if(!path.startsWith(prefix)||!/^[-0-9a-f]+\.(webm|ogg)$/.test(path.slice(prefix.length)))
+    return send(req,{error:"Invalid recorded voice upload path"},403);
+   if((mimetype==="audio/webm"&&!path.endsWith(".webm"))||(mimetype==="audio/ogg"&&!path.endsWith(".ogg")))
+    return send(req,{error:"Voice file extension and type differ"},409);
+   const {data:file,error:downloadError}=await db.storage.from(bucket).download(path);
+   if(downloadError||!file||file.size!==size)return send(req,{error:"Uploaded voice recording is missing or size differs"},409);
+   const signature=new Uint8Array(await file.slice(0,4).arrayBuffer());
+   if(mimetype==="audio/webm"&&!(signature[0]===26&&signature[1]===69&&signature[2]===223&&signature[3]===163))
+    return send(req,{error:"Invalid WebM recording signature"},409);
+   if(mimetype==="audio/ogg"&&String.fromCharCode(...signature)!=="OggS")
+    return send(req,{error:"Invalid OGG recording signature"},409);
+   const {data:prior}=await db.from("media_assets").select("id").eq("storage_path",path).limit(1);
+   if(prior?.length)return send(req,{error:"Recording is already registered"},409);
+   const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,asset_version:ep.content_version,status:"review",
+    provenance:{source:"tunnel_voice",method:"browser_microphone",cue_key:cue.key,voice:"owner_recording",script_version:ep.content_version,ai_generated:false,paid_ai:false,created_by:user.id,editorial_review_required:true}})
+    .select("id").single();
+   if(error||!asset)throw Error("Voice recording could not be registered");
+   await db.from("workflow_events").insert({episode_id:id,event_type:"browser_voice_recorded",detail:{actor:user.id,cue_key:cue.key,asset_id:asset.id,paid:false}});
+   return send(req,{asset_id:asset.id,status:"review"},201);
+  }
   if(action!=="generate")return send(req,{error:"Unknown voice action"},400);
   if(input.confirm_paid_request!==true)return send(req,{error:"Explicit paid generation authorization required"},409);
   if(!key)return send(req,{error:"Voice generation provider is not configured"},409);
   if(!["gpt-4o-mini-tts"].includes(model))return send(req,{error:"Configured speech model not supported by this adapter"},409);
   const cue=cues.find(c=>c.key===input.cue_key);if(!cue)return send(req,{error:"Unknown canonical dialogue cue"},400);
   if(!String(ep.script).includes(cue.text))return send(req,{error:"Dialogue differs from locked screenplay"},409);
-  const existing=await records(id);const thisCue=existing.filter(x=>x.provenance?.cue_key===cue.key);
-  if(existing.length>=18||thisCue.length>=2)return send(req,{error:"Voice pilot limit reached; no API request made"},409);
+  const existing=await records(id);const paid=existing.filter(x=>x.provenance?.paid_ai===true);const thisCue=paid.filter(x=>x.provenance?.cue_key===cue.key);
+  if(paid.length>=18||thisCue.length>=2)return send(req,{error:"Voice pilot limit reached; no API request made"},409);
   const response=await fetch("https://api.openai.com/v1/audio/speech",{method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({model,voice:cue.voice,input:cue.text,instructions:cue.direction,response_format:"mp3",speed:1.12}),signal:AbortSignal.timeout(45000)});
   if(!response.ok)return send(req,{error:"Voice provider returned HTTP "+response.status+". No automatic retry."},502);
   const audio=new Uint8Array(await response.arrayBuffer());
@@ -67,7 +105,7 @@ Deno.serve(async req=>{
   const path=id+"/voice/episode-v"+ep.content_version+"/"+cue.key+"/"+crypto.randomUUID()+".mp3";
   const {error:upError}=await db.storage.from(bucket).upload(path,audio,{contentType:"audio/mpeg",upsert:false});
   if(upError)throw Error("Voice generated but storage failed. Do not retry without checking the library.");
-  const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,asset_version:ep.content_version,status:"review",provenance:{source:"tunnel_voice",cue_key:cue.key,voice:cue.voice,model,script_version:ep.content_version,ai_generated:true,paid_ai:true,created_by:user.id,editorial_review_required:true}}).select("id").single();
+  const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,asset_version:ep.content_version,status:"review",provenance:{source:"tunnel_voice",method:"api_speech",cue_key:cue.key,voice:cue.voice,model,script_version:ep.content_version,ai_generated:true,paid_ai:true,created_by:user.id,editorial_review_required:true}}).select("id").single();
   if(error||!asset)throw Error("Voice created but asset registration failed. Do not retry.");
   await db.from("workflow_events").insert({episode_id:id,event_type:"voice_ai_generated",detail:{actor:user.id,cue_key:cue.key,asset_id:asset.id,model,paid:true}});
   return send(req,{asset_id:asset.id,status:"review"},201);
