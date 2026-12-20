@@ -79,15 +79,35 @@ function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:
  if(showCaptions)wrapped(ctx,captions[idx],w*.055,h*.89,w*.89,w*.047);
  ctx.fillStyle="#ffad52";ctx.fillRect(w*.055,h*.957,w*.89*(seconds/totalSeconds),Math.max(3,w*.006));
 }
-async function fetchImages(shots:Panel[]){
+async function fetchImages(shots:Panel[],episodeId:string){
  const urls:string[]=[],images:HTMLImageElement[]=[];
  try{
-  for(const s of shots){
-   if(!s.signed_url)throw Error("Frame "+s.shot_number+" has no signed preview URL. Refresh the studio.");
-   const response=await fetch(s.signed_url,{mode:"cors"});
-   if(!response.ok)throw Error("Could not retrieve private approved frame "+s.shot_number);
-   const url=URL.createObjectURL(await response.blob());urls.push(url);
-   const image=new Image();image.src=url;await image.decode();images.push(image);
+  // Signed private URLs expire after ten minutes. The studio can be left open
+  // while voices are cast; fetch fresh URLs at render time, not only page load.
+  let fresh=await readPanels(episodeId);
+  async function getImage(s:Panel){
+   let panel=fresh.find(p=>p.id===s.id&&p.episode_version===s.episode_version);
+   if(!panel||panel.status!=="approved"||!panel.signed_url)
+    throw Error("Approved frame "+s.shot_number+" is unavailable. Check the Storyboard Pipeline.");
+   let response=await fetch(panel.signed_url,{mode:"cors",cache:"no-store"});
+   if(!response.ok&&(response.status===401||response.status===403||response.status===404)){
+    // One safe refresh in case an image URL expired between listing and download.
+    fresh=await readPanels(episodeId);
+    panel=fresh.find(p=>p.id===s.id&&p.episode_version===s.episode_version);
+    if(!panel?.signed_url)throw Error("Private preview link for frame "+s.shot_number+" is missing.");
+    response=await fetch(panel.signed_url,{mode:"cors",cache:"no-store"});
+   }
+   if(!response.ok)throw Error("Frame "+s.shot_number+" download failed (HTTP "+response.status+"). Try Refresh approved frames.");
+   const blob=await response.blob();
+   if(!blob.type.startsWith("image/")||blob.size<100)
+    throw Error("Frame "+s.shot_number+" returned an invalid image file.");
+   return blob;
+  }
+  for(const shot of shots){
+   const url=URL.createObjectURL(await getImage(shot));urls.push(url);
+   const image=new Image();image.src=url;
+   try{await image.decode()}catch{throw Error("Frame "+shot.shot_number+" could not be decoded as an image.")}
+   images.push(image);
   }
   return {images,cleanup:()=>urls.forEach(u=>URL.revokeObjectURL(u))};
  }catch(e){urls.forEach(u=>URL.revokeObjectURL(u));throw e}
@@ -141,7 +161,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
   let cleanup=()=>{};let audio:AudioContext|null=null;let recorder:MediaRecorder|null=null;
   let stream:MediaStream|null=null;let imageStream:MediaStream|null=null;let tick=0;
   try{
-   const loaded=await fetchImages(current);cleanup=loaded.cleanup;
+   const loaded=await fetchImages(current,episodeId);cleanup=loaded.cleanup;
    canvas.width=resolution==="full"?1080:720;
    canvas.height=resolution==="full"?1920:1280;
    renderFrame(canvas,loaded.images,0,captionsOn,cinematicMotion);
