@@ -103,6 +103,7 @@ async function invokeOpenAI(prompt:string, maxTokens:number) {
       instructions:"You are a rigorous fiction production assistant. Follow the provided task and continuity canon. Respond only with the requested creative work.",
       input:prompt,
       max_output_tokens:maxTokens,
+      reasoning:{effort:"low"},
       store:false,
     }),
     signal:AbortSignal.timeout(25000),
@@ -144,10 +145,11 @@ Deno.serve(async(req:Request)=>{
       const mode=input.mode==="openai_text"?"openai_text":"prompt_preview";
       if(!/^[0-9a-f]{8}-[0-9a-f-]{27,36}$/i.test(episodeId)||!kinds.includes(kind)) return reply(req,{error:"Invalid episode or job type"},400);
       if(mode==="openai_text"&&(!ready||cfg.ai_enabled!==true)) return reply(req,{error:"Paid AI is disabled or provider credentials/model are missing"},409);
+      if(mode==="openai_text"&&cfg.pilot_mode===true&& (kind!=="script_draft"||episodeId!==cfg.pilot_episode_id)) return reply(req,{error:"Paid pilot is limited to The Tryout script draft"},409);
       const {data:episode,error:epError}=await admin.from("episodes")
         .select("id,content_version,stage").eq("id",episodeId).single();
       if(epError||!episode)return reply(req,{error:"Episode not found"},404);
-      if(mode==="openai_text"&& !["producing","story_approved"].includes(episode.stage))
+      if(mode==="openai_text"&& episode.stage!=="producing")
         return reply(req,{error:"Approve story and production before paid generation"},409);
       const {count}=await admin.from("production_jobs").select("id",{head:true,count:"exact"})
         .eq("requested_by",who.id).gte("created_at",new Date(Date.now()-86400000).toISOString());
@@ -175,6 +177,7 @@ Deno.serve(async(req:Request)=>{
       const {data:job,error:jobError}=await admin.from("production_jobs").select("*").eq("id",id).single();
       if(jobError||!job)return reply(req,{error:"Job not found"},404);
       if(job.state!=="queued")return reply(req,{error:"Job is not queued"},409);
+      if(job.run_mode==="openai_text"&&cfg.pilot_mode===true&&(job.job_type!=="script_draft"||job.episode_id!==cfg.pilot_episode_id))return reply(req,{error:"Paid pilot limits apply"},409);
       const {data:episode}=await admin.from("episodes").select("content_version").eq("id",job.episode_id).single();
       if(!episode||episode.content_version!==job.input_version)
         return reply(req,{error:"The episode has changed; create a fresh job"},409);

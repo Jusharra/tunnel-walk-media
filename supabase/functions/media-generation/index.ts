@@ -55,7 +55,7 @@ function decodeB64(input:string):Uint8Array{
 async function imageGenerate(prompt:string){
  const response=await fetch("https://api.openai.com/v1/images/generations",{
   method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
-  body:JSON.stringify({model:imageModel,prompt,n:1,size:"1024x1536",quality:"low",output_format:"png"}),
+  body:JSON.stringify({model:imageModel,prompt,n:1,size:"1024x1536",quality:"high",output_format:"jpeg",output_compression:88}),
   signal:AbortSignal.timeout(115000)
  });
  const parsed=await response.json().catch(()=>({})) as Record<string,unknown>;
@@ -63,7 +63,7 @@ async function imageGenerate(prompt:string){
  const items=Array.isArray(parsed.data)?parsed.data as Array<Record<string,unknown>>:[];
  const b64=items[0]?.b64_json;
  if(typeof b64!=="string"||b64.length>21000000)throw Error("Image response invalid or exceeds safe size");
- return {bytes:decodeB64(b64),mime:"image/png",ext:"png",usage:parsed.usage??null};
+ return {bytes:decodeB64(b64),mime:"image/jpeg",ext:"jpg",usage:parsed.usage??null};
 }
 async function speechGenerate(text:string){
  if(!text.trim()||text.length>1500)throw Error("Voiceover must contain 1-1500 characters");
@@ -116,6 +116,7 @@ Deno.serve(async(req:Request)=>{
    const kind=input.kind==="image_panel"?"image_panel":input.kind==="voiceover"?"voiceover":null;
    const mode=input.mode==="openai_media"?"openai_media":"prompt_preview";
    if(!idPattern.test(episodeId)||!kind)return respond(req,{error:"Invalid media request"},400);
+   if(mode==="openai_media"&&opts.pilot_mode===true&&(kind!=="image_panel"||episodeId!==opts.pilot_episode_id))return respond(req,{error:"Paid pilot is limited to The Tryout image panel"},409);
    if(mode==="openai_media"&&!status[kind==="image_panel"?"image_ready":"voice_ready"])
     return respond(req,{error:"Paid media provider is not enabled or configured"},409);
    const {episode,prompt,entityCount}=await sourceFor(episodeId,kind,short(input.narration,1300));
@@ -145,6 +146,7 @@ Deno.serve(async(req:Request)=>{
    const {data:job,error}=await db.from("production_jobs").select("*").eq("id",jobId).single();
    if(error||!job||!["image_panel","voiceover"].includes(job.job_type))return respond(req,{error:"Media job not found"},404);
    if(job.state!=="queued")return respond(req,{error:"Job is not pending"},409);
+   if(job.run_mode==="openai_media"&&opts.pilot_mode===true&&(job.job_type!=="image_panel"||job.episode_id!==opts.pilot_episode_id))return respond(req,{error:"Paid pilot limits apply"},409);
    const {data:ep}=await db.from("episodes").select("stage,content_version").eq("id",job.episode_id).single();
    if(!ep||ep.content_version!==job.input_version)return respond(req,{error:"Episode changed, create a new job"},409);
    if(job.run_mode==="openai_media"&&!["producing","qa"].includes(ep.stage))return respond(req,{error:"Production stage no longer authorized"},409);

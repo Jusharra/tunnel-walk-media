@@ -31,7 +31,8 @@ export default function MediaStudio({episodes}:{episodes:Episode[]}){
    catch(e){setError(e instanceof Error?e.message:"Media service failed");}
  }
  useEffect(()=>{void refresh()},[]);
- const allowed=type==="image_panel"?status?.image_ready:status?.voice_ready;
+ const pilot=episodes.find(e=>e.title==="The Tryout");
+ const allowed=type==="image_panel"&&Boolean(status?.image_ready)&&episode===pilot?.id&&pilot?.stage==="producing";
  async function queue(){
    setBusy("queue");setError("");setMessage("");
    try{const data=await call("POST",{action:"queue",episode_id:episode,kind:type,mode,narration});
@@ -68,7 +69,7 @@ export default function MediaStudio({episodes}:{episodes:Episode[]}){
        <option value="prompt_preview">Creative brief · $0 external API spend</option>
        <option value="openai_media" disabled={!allowed}>AI generation · {allowed?"ready":"provider not enabled"}</option>
      </select>
-     <p className="production-tip">Images and audio remain private and require review. Paid generation requires API credentials, budget authorization, and production approval.</p>
+     <p className="production-tip">Images and audio remain private and require review. The one-time paid Sunburst image test is restricted to The Tryout after both story and production approval. Synthetic voice stays disabled.</p>
      <button className="primary" onClick={()=>void queue()} disabled={!episode||Boolean(busy)}>{busy==="queue"?"Queuing…":"Queue Media Job"}</button>
     </div>
     <div className="production-panel"><p className="eyebrow">05 / MEDIA QUEUE</p><h2>Recent media jobs <span className="count-pill">{jobs.length}</span></h2>
