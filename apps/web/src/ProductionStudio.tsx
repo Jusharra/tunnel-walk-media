@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 import MediaStudio from "./MediaStudio";
+import ProviderHealth from "./ProviderHealth";
 import type {Episode} from "./lib/supabase";
 type Job={id:string;episode_id:string;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string};
 type Settings={ai_enabled:boolean;provider_ready:boolean};
@@ -30,7 +31,7 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
  const ready=Boolean(settings?.ai_enabled&&settings?.provider_ready);
  return <div className="content-container production-page"><div className="page-top"><div><p className="eyebrow">TUNNEL WALK / CREATIVE SYSTEM</p><h1>Production Engine.</h1><p className="subtitle">Queue original scripts, storyboard briefs, video prompts, and continuity audits.</p></div><button className="secondary" onClick={()=>void refresh()}>Refresh</button></div>
  <div className="production-banner"><strong>PRODUCTION BACKEND CONNECTED</strong><span>Free creative briefs: ready</span><span>Paid AI text: {ready?"enabled":"disabled"}</span><span>Publishing: not connected</span></div>
- <div className="production-grid"><section className="production-panel"><p className="eyebrow">01 / CREATE JOB</p>
+ <ProviderHealth/><div className="production-grid"><section className="production-panel"><p className="eyebrow">01 / CREATE JOB</p>
  <label className="field-label" htmlFor="episode-select">EPISODE</label><select id="episode-select" value={episodeId} onChange={e=>setEpisodeId(e.target.value)}>{episodes.map(e=><option key={e.id} value={e.id}>EP {e.episode_number} · {e.title}</option>)}</select>
  <label className="field-label" htmlFor="task-select">TASK</label><select id="task-select" value={type} onChange={e=>setType(e.target.value)}>{tasks.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
  <label className="field-label" htmlFor="mode-select">MODE</label><select id="mode-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="prompt_preview">Creative brief · no external AI charge</option><option value="openai_text" disabled={!ready}>Paid AI text draft · {ready?"ready":"disabled"}</option></select>
