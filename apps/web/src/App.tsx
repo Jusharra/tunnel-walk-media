@@ -1,3 +1,4 @@
+import VoiceStudio from "./VoiceStudio";
 import Network from "./Network";
 import Channels from "./Channels";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -13,14 +14,14 @@ import {
   Activity, ArrowDownLeft, ArrowRight, Check, CheckCircle2, ChevronDown,
   CircleDollarSign, Clapperboard, Clock3, Film, GitBranch, LayoutDashboard,
   LockKeyhole, LogOut, Menu, RadioTower, RefreshCw, ShieldCheck, Sparkles,
-  Users, X, XCircle, Zap,
+  AudioLines, Users, X, XCircle, Zap,
 } from "lucide-react";
 import { configured, getEpisodes, reviewEpisode, supabase } from "./lib/supabase";
 import type { Episode, ReviewDecision, ReviewKind } from "./lib/supabase";
 
-type View = "network" | "channels" | "overview" | "episodes" | "characters" | "assets" | "publishing" | "automation" | "finances";
+type View = "voices" | "network" | "channels" | "overview" | "episodes" | "characters" | "assets" | "publishing" | "automation" | "finances";
 const titles: Record<View,string> = {
-  network:"Network Studio",channels:"Channels",overview:"Overview",episodes:"Episode Studio",characters:"Character Design",assets:"Assets & Animation",publishing:"Publishing Center",
+  voices:"Voice Studio",network:"Network Studio",channels:"Channels",overview:"Overview",episodes:"Episode Studio",characters:"Character Design",assets:"Assets & Animation",publishing:"Publishing Center",
   automation:"Production Engine",finances:"Revenue & Costs",
 };
 const sidebar = [
@@ -28,6 +29,7 @@ const sidebar = [
   { id:"network" as View,label:"Network Studio",icon:GitBranch },
   { id:"episodes" as View, label:"Episode Studio", icon:Clapperboard },
   { id:"characters" as View, label:"Character Design", icon:Users },
+  { id:"voices" as View, label:"Voice Studio", icon:AudioLines },
   { id:"assets" as View, label:"Assets & Animation", icon:Film },
   { id:"channels" as View,label:"Channels",icon:RadioTower },
   { id:"publishing" as View, label:"Publishing Center", icon:RadioTower },
@@ -64,7 +66,7 @@ function Shell({children,view,onView,onLogout,role,email,loading,episodes,userId
     </aside>
     {open && <div className="scrim" onClick={()=>setOpen(false)}/>}
     <div className="app-body">
-      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions">{view!=="network"&&view!=="channels"&&<ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/>}<span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
+      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions">{view!=="voices"&&view!=="network"&&view!=="channels"&&<ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/>}<span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
       <main aria-busy={loading}>{children}</main>
     </div>
   </div>;
@@ -131,7 +133,7 @@ function ComingSoon({view}:{view:View}) {
 }
 
 function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
- const [view,setView]=useState<View>(location.pathname.startsWith("/admin/connect/")?"channels":"overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
+ const [view,setView]=useState<View>(location.pathname==="/admin/voices"?"voices":location.pathname.startsWith("/admin/connect/")?"channels":"overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
  const [role,setRole]=useState("member"),[loading,setLoading]=useState(true),[err,setErr]=useState("");
  const [reviewing,setReviewing]=useState<Episode|null>(null);
  const refresh=useCallback(async()=>{setLoading(true);setErr("");
@@ -144,9 +146,9 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
   return()=>window.removeEventListener("tunnel-walk-episodes-changed",update)},[refresh]);
  const awaiting=useMemo(()=>episodes.filter(e=>Boolean(reviewStages[e.stage])),[episodes]);
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
- return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
+ return <Shell view={view} onView={v=>{if(v==="voices"||view==="voices")window.history.replaceState({}, "", v==="voices"?"/admin/voices":"/admin");setView(v);window.scrollTo(0,0)}} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
    {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
-   view==="network"?<Network owner={role==="owner"}/>:view==="channels"?role==="owner"?<Channels/>:<p>Checking owner access…</p>:view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
+   view==="voices"?<VoiceStudio/>:view==="network"?<Network owner={role==="owner"}/>:view==="channels"?role==="owner"?<Channels/>:<p>Checking owner access…</p>:view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
    <div className="content-container">
      <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / PRODUCTION SYSTEM</p><h1>{view==="overview"?"Your network, at a glance.":"The Episode Studio."}</h1><p className="subtitle">{view==="overview"?"Everything that needs your attention, in one place.":"Review stories, manage approvals, and keep the universe consistent."}</p></div><button className="secondary refresh" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> Refresh</button></div>
      {view==="overview"&&<><div className="metric-grid">
@@ -202,7 +204,7 @@ export default function App(){
  const onLogin=path==="/login";
  if(inAdmin){
    if(!configured)return <div className="config-page"><LockKeyhole size={30}/><h1>Backend connection required</h1><p>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in your deployment.</p></div>;
-   if(!session) return <SignIn onAuthenticated={()=>navigate("/admin")}/>;
+   if(!session) return <SignIn onAuthenticated={()=>{if(path!=="/admin/voices")navigate("/admin")}}/>;
    return <Dashboard session={session} onLogout={async()=>{await supabase?.auth.signOut();navigate("/");}}/>;
  }
  if(onLogin){

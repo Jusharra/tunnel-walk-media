@@ -38,6 +38,8 @@ export default function VoicePicker({person,name,changed}:{person:string;name:st
   <h2>{saved?saved.name:"Choose a recurring voice"}</h2>
   <p className="muted">{saved?(saved.provider==="actor"?"Recorded performer":"ElevenLabs · Multilingual v2"):"Set this character’s voice once for every episode."}</p>
   {info.can_edit&&<>
+   <a className="primary character-action" href={"/admin/voices?character="+encodeURIComponent(person)}>Open Voice Studio · Compare voices</a>
+   <p className="muted">Search the full Voice Library and test dialogue in Voice Studio. Quick picks below come from My Voices.</p>
    <div className="pipeline-buttons">
     <button className={human?"secondary":"primary"} aria-pressed={!human} onClick={()=>{toggle(false);confirm(false)}}>ElevenLabs</button>
     <button className={human?"primary":"secondary"} aria-pressed={human} onClick={()=>{toggle(true);confirm(false)}}>Human recording</button>
@@ -55,7 +57,7 @@ export default function VoicePicker({person,name,changed}:{person:string;name:st
       {v.preview?<audio controls preload="none" src={v.preview} aria-label={"Preview "+v.name} style={{maxWidth:"100%"}}/>:<span>No sample provided</span>}
      </div>)}
     </div>
-    {next&&<button className="secondary" disabled={busy} onClick={()=>void call("voices",{search,next})}>More voices</button>}
+    {next&&<button className="secondary" disabled={busy} onClick={()=>void call("voices",{search,next})}>More from My Voices</button>}
    </>:<p className="production-tip">Add ELEVENLABS_API_KEY in <a href="https://supabase.com/dashboard/project/nqvjfxsfijvrnjoqjawn/functions/secrets" target="_blank" rel="noreferrer">Edge Function Secrets</a> with Voices read and Text to Speech access. Then refresh this page.</p>}
    {(human||candidate)&&<>
     <label className="pipeline-checkbox"><input type="checkbox" checked={consent} onChange={e=>confirm(e.target.checked)}/>I have permission and appropriate usage rights for this voice.</label>

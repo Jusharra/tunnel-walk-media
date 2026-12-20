@@ -58,6 +58,80 @@ async function speakers(ep:string){
  const assignments=await casting(people.map(p=>p.id));
  return people.map(p=>({id:p.id,name:p.name,cast:assignments.find(row=>row.key===castKey(p.id))?.value??null})) as Speaker[];
 }
+// Studio reads never create production assets or change a character's casting.
+const pilotRoles:Record<string,string>={
+ "4dacc6fe-13d7-43cc-a2be-219ac41f738f":"Marcus Reed",
+ "a38b71a3-83f6-44cc-863e-62f5180e771d":"Coach Della Price"
+};
+function profile(v:any){
+ const tags=v.labels??v;
+ return {...view(v),owner:v.public_owner_id??null,description:String(v.description??"").slice(0,420),
+  tags:[tags.gender,tags.age,tags.accent,tags.descriptive].filter(t=>typeof t==="string").map(t=>t.replaceAll("_"," ")),
+  rate:typeof v.rate==="number"?v.rate:null};
+}
+async function browse(req:Request,input:any){
+ const shared=input.action==="discover";
+ const query=new URLSearchParams({page_size:"20"});
+ const search=String(input.search??"").trim().slice(0,100);
+ if(search)query.set("search",search);
+ if(["young","middle_aged","old"].includes(input.age))query.set("age",input.age);
+ if(["male","female","neutral"].includes(input.gender))query.set("gender",input.gender);
+ if(shared){
+  const page=Number(input.next||0);
+  if(!Number.isSafeInteger(page)||page<0||page>10000)return send(req,{error:"Invalid page"},400);
+  query.set("page",String(page));
+  query.set("language","en");
+  query.set("sort","trending");
+  const data=await (await provider("/v1/shared-voices?"+query)).json();
+  return send(req,{voices:data.voices.map(profile),next:data.has_more?String(page+1):null});
+ }
+ if(input.next)query.set("next_page_token",String(input.next).slice(0,800));
+ const data=await (await provider("/v2/voices?"+query)).json();
+ return send(req,{voices:data.voices.map(profile),next:data.has_more?data.next_page_token:null});
+}
+async function audition(req:Request,input:any,entity:string,actor:string){
+ const text=String(input.text??"").trim();
+ const id=String(input.id??"");
+ if(!voiceId.test(id)||!text||text.length>240)return send(req,{error:"Choose a voice and enter 1–240 characters."},400);
+ // Reserve each distinct read once, even across tabs. Replays use private storage.
+ const bytes=new TextEncoder().encode(JSON.stringify([entity,id,text,model]));
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ const lock="twm-audition:"+digest;
+ const path="auditions/"+entity+"/"+digest+".mp3";
+ const signed=async(cached:boolean)=>{
+  const {data,error}=await db.storage.from(bucket).createSignedUrl(path,1800);
+  if(error||!data?.signedUrl)throw Error("Could not open private audio. Refresh to check again.");
+  return send(req,{url:data.signedUrl,cached});
+ };
+ const {data:prior,error}=await db.from("app_settings").select("value").eq("key",lock).maybeSingle();
+ if(error)throw Error("Unable to check saved auditions");
+ if(prior?.value?.ready)return await signed(true);
+ if(prior)return send(req,{error:"This read is pending. Check ElevenLabs history before retrying."},409);
+ if(input.action==="replay")return send(req,{url:null});
+ if(!key||input.confirm_paid_request!==true)return send(req,{error:"Confirm the credit charge first."},403);
+ const audit={actor,entity,id,characters:text.length,started:Date.now()};
+ const {error:busy}=await db.from("app_settings").insert({key:lock,value:audit});
+ if(busy)return send(req,{error:"This audition is already being processed. Try replaying it shortly."},409);
+ let response:Response;
+ try{
+  response=await provider("/v1/text-to-speech/"+id+"?output_format=mp3_44100_128",{
+   model_id:model,text,voice_settings:{stability:0.48,similarity_boost:0.82,use_speaker_boost:true}
+  });
+ }catch(e){
+  if(e instanceof Error&&/^ElevenLabs HTTP 4\d\d/.test(e.message)){
+   await db.from("app_settings").delete().eq("key",lock);
+   return send(req,{error:"ElevenLabs declined this read. Check Text to Speech access, credits and voice availability. Try adding the voice to My Voices first."},422);
+  }
+  throw Error("Read interrupted. Check provider history before requesting another take.");
+ }
+ const audio=new Uint8Array(await response.arrayBuffer());
+ if(audio.length<512||audio.length>5000000)throw Error("Unexpected audio length. Check ElevenLabs history.");
+ const {error:upload}=await db.storage.from(bucket).upload(path,audio,{contentType:"audio/mpeg",upsert:false});
+ if(upload)throw Error("Could not store this read. Check ElevenLabs history.");
+ const {error:mark}=await db.from("app_settings").update({value:{...audit,ready:true},updated_at:new Date().toISOString()}).eq("key",lock);
+ if(mark)throw Error("Audio saved but registration failed. Do not regenerate.");
+ return await signed(false);
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:headers(req)});
  try{
@@ -65,7 +139,13 @@ Deno.serve(async req=>{
   const owner=user.role==="owner",editor=owner||user.role==="editor",producer=editor||user.role==="producer";
   const input=req.method==="POST"?await req.json():{};
   const action=String(input.action??"");
-  if(["casting","voices","assign"].includes(action)){
+  if(action==="roster"){
+   const {data:people,error}=await db.from("world_entities").select("id,name,role,universe_id").eq("kind","character").order("name");
+   if(error)throw Error("Unable to load characters");
+   const roles=people.map(p=>({...p,lines:original.filter(c=>c.who===pilotRoles[p.id]).map(c=>c.text)}));
+   return send(req,{people:roles,can_edit:editor,owner,configured:!!key});
+  }
+  if(["casting","voices","discover","add_voice","audition","replay","assign"].includes(action)){
    const entity=String(input.entity_id??"");
    if(!uid.test(entity))return send(req,{error:"Select a character"},400);
    const {data:character}=await db.from("world_entities").select("id").eq("id",entity).eq("kind","character").single();
@@ -73,11 +153,22 @@ Deno.serve(async req=>{
    const saved=(await casting([entity]))[0]?.value??null;
    if(action==="casting")return send(req,{saved,configured:!!key,can_edit:editor});
    if(!editor)return send(req,{error:"Editor permission required"},403);
-   if(action==="voices"){
-    const q=new URLSearchParams({page_size:"20",search:String(input.search??"").trim().slice(0,100)});
-    if(input.next)q.set("next_page_token",String(input.next).slice(0,800));
-    const library=await (await provider("/v2/voices?"+q)).json();
-    return send(req,{voices:library.voices.map(view),next:library.has_more?library.next_page_token:null});
+   if(action==="voices"||action==="discover")return await browse(req,input);
+   if(action==="audition"||action==="replay"){
+    if(!owner)return send(req,{error:"Only the owner can audition custom dialogue."},403);
+    return await audition(req,input,entity,user.id);
+   }
+   if(action==="add_voice"){
+    if(!owner||input.confirm_add!==true)return send(req,{error:"Owner confirmation required."},403);
+    const ownerId=String(input.library_owner??""),id=String(input.id??""),name=String(input.name??"").trim().slice(0,120);
+    if(!voiceId.test(ownerId)||!voiceId.test(id)||!name)return send(req,{error:"Select a shared voice."},400);
+    try{
+     const added=await (await provider("/v1/voices/add/"+ownerId+"/"+id,{new_name:name,bookmarked:true})).json();
+     if(!voiceId.test(String(added.voice_id??"")))throw Error("Unexpected voice ID");
+     return send(req,{added:added.voice_id});
+    }catch{
+     return send(req,{error:"Check My Voices first. If missing, add it in ElevenLabs using the voice ID or enable Voices write access on the website key."},422);
+    }
    }
    if(input.confirm_rights!==true||input.previous!==(saved?.id??""))return send(req,{error:"Confirm voice rights and refresh the current assignment."},409);
    let cast:Cast;
@@ -86,8 +177,13 @@ Deno.serve(async req=>{
     if(!name)return send(req,{error:"Actor name required"},400);
     cast={provider:"actor",name,id:crypto.randomUUID()};
    }else{
-    if(!voiceId.test(input.id))return send(req,{error:"Choose a voice"},400);
-    const voice=view(await (await provider("/v1/voices/"+input.id)).json());
+    if(typeof input.id!=="string"||!voiceId.test(input.id))return send(req,{error:"Choose a voice"},400);
+    const response=await provider("/v1/voices/"+input.id).catch(e=>{
+     if(e instanceof Error&&/^ElevenLabs HTTP (401|403|404)/.test(e.message))
+      throw Error("This voice is unavailable to the website. Save it to My Voices and select it there, then assign it again.");
+     throw e;
+    });
+    const voice=view(await response.json());
     if(voice.id!==input.id)throw Error("Unable to verify this voice");
     cast={provider:"elevenlabs",id:voice.id,name:voice.name};
    }
