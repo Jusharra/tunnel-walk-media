@@ -1,7 +1,7 @@
 import {useState} from "react";
 import {supabase} from "./lib/supabase";
 type ModelResult={configured:boolean;available?:boolean;model?:string|null;status:string};
-type Diagnostic={providers:{text:ModelResult;image:ModelResult;speech:ModelResult};policy:{ai_enabled:boolean;image_enabled:boolean;voice_enabled:boolean;monthly_estimated_usd:number};tested_generation:boolean;note:string;error?:string};
+type Diagnostic={providers:{text:ModelResult;image:ModelResult;anthropic:ModelResult;video?:ModelResult;speech:ModelResult};policy:{ai_enabled:boolean;image_enabled:boolean;voice_enabled:boolean;monthly_estimated_usd:number};tested_generation:boolean;note:string;error?:string};
 export default function ProviderHealth(){
  const [result,setResult]=useState<Diagnostic|null>(null);
  const [busy,setBusy]=useState(false);
@@ -18,12 +18,14 @@ export default function ProviderHealth(){
    finally{setBusy(false);}
  }
  const rows=result?[
-   ["Creative intelligence",result.providers.text],
+   ["Story writing — Claude Opus",result.providers.anthropic],
+   ["Website engineering — OpenAI",result.providers.text],
    ["Visual generation",result.providers.image],
-   ["Speech (not activated)",result.providers.speech]
+   ["Speech (not activated)",result.providers.speech],
+   ["Video (integration pending)",result.providers.video??{configured:false,status:"integration_pending"}]
  ] as const:[];
  return <section className="production-panel provider-health">
-   <div className="provider-health-top"><div><p className="eyebrow">OPENAI / CREDENTIAL HEALTH</p><h2>Provider configuration</h2>
+   <div className="provider-health-top"><div><p className="eyebrow">MODEL PROVIDERS / CREDENTIAL HEALTH</p><h2>Provider configuration</h2>
      <p className="muted">Check your Supabase secrets and model access without running paid generation.</p>
    </div><button className="secondary" onClick={()=>void verify()} disabled={busy}>{busy?"Checking…":"Verify provider access"}</button></div>
    {error&&<div role="alert" className="error-box">{error}</div>}

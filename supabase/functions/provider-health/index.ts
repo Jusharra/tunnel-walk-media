@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.89.0";
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const roleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const openaiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
+const anthropicKey=Deno.env.get("ANTHROPIC_API_KEY")??"";
 const supabase = createClient(url, roleKey, {auth:{persistSession:false,autoRefreshToken:false}});
 const headers=(req:Request)=> {
  const origin = req.headers.get("origin") || "";
@@ -36,6 +37,23 @@ async function checkModel(name:string,model:string|null){
  }catch{return {configured:true,available:false,status:"provider_unreachable",model};}
  finally{clearTimeout(timeout);}
 }
+
+async function checkAnthropic(model:string|null){
+ if(!model)return {configured:false,available:false,status:"missing_model_id"};
+ if(!anthropicKey)return {configured:true,available:false,status:"missing_api_key",model};
+ try{
+  const response=await fetch("https://api.anthropic.com/v1/models/"+encodeURIComponent(model),{
+   headers:{"x-api-key":anthropicKey,"anthropic-version":"2026-10-21"},
+   signal:AbortSignal.timeout(12000)
+  });
+  if(response.ok)return {configured:true,available:true,status:"available",model};
+  const status=response.status===401?"invalid_credentials":response.status===403?"permission_denied":
+    response.status===404?"model_not_available":response.status===429?"provider_rate_limit":
+    "provider_http_"+response.status;
+  return {configured:true,available:false,status,model};
+ }catch{return {configured:true,available:false,status:"provider_unreachable",model};}
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:headers(req)});
  if(req.method!=="GET")return respond(req,{error:"Method not allowed"},405);
@@ -43,16 +61,18 @@ Deno.serve(async(req:Request)=>{
  const textModel=configuredModel("OPENAI_TEXT_MODEL");
  const imageModel=configuredModel("OPENAI_IMAGE_MODEL");
  const speechModel=configuredModel("OPENAI_SPEECH_MODEL");
- const [text,image]=await Promise.all([
-  checkModel("text",textModel),checkModel("image",imageModel),
+ const claudeModel=configuredModel("ANTHROPIC_MODEL");
+ const xaiVideoModel=configuredModel("XAI_VIDEO_MODEL");
+ const [text,image,anthropic]=await Promise.all([
+  checkModel("text",textModel),checkModel("image",imageModel),checkAnthropic(claudeModel),
  ]);
  const {data:settings}=await supabase.from("app_settings").select("value").eq("key","production_engine").maybeSingle();
  const s=(settings?.value||{}) as Record<string,unknown>;
  return respond(req,{
-   providers:{text,image,speech:{configured:Boolean(speechModel),status:"speech_adapter_not_validated",model:speechModel}},
+   providers:{text,image,anthropic,video:{configured:Boolean(xaiVideoModel),status:"integration_pending",model:xaiVideoModel},speech:{configured:Boolean(speechModel),status:"speech_adapter_not_validated",model:speechModel}},
    policy:{ai_enabled:s.ai_enabled===true,image_enabled:s.image_enabled===true,
      voice_enabled:s.voice_enabled===true,monthly_estimated_usd:s.monthly_estimated_usd},
    tested_generation:false,
-   note:"Checks provider model visibility only. Does not generate or bill for tokens or images.",
+   note:"Checks model visibility and secret configuration only. No generation charges. Video integration is pending.",
  });
 });

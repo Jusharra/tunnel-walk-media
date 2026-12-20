@@ -4,6 +4,8 @@ const API_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
 const OPENAI_TEXT_MODEL = Deno.env.get("OPENAI_TEXT_MODEL") ?? "";
+const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+const ANTHROPIC_MODEL = Deno.env.get("ANTHROPIC_MODEL") ?? "";
 const admin = createClient(API_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const kinds = ["script_draft", "storyboard_draft", "video_prompt", "continuity_review"] as const;
 type Kind = typeof kinds[number];
@@ -131,13 +133,53 @@ async function invokeOpenAI(prompt:string, maxTokens:number) {
   return { text:output, usage:body.usage??null, model:body.model??OPENAI_TEXT_MODEL };
 }
 
+
+async function invokeClaude(prompt:string, maxTokens:number) {
+ const ac = new AbortController();
+ const timeout=setTimeout(()=>ac.abort(),105000);
+ let response:Response;
+ try {
+  response=await fetch("https://api.anthropic.com/v1/messages",{
+   method:"POST",
+   headers:{"x-api-key":ANTHROPIC_API_KEY,"anthropic-version":"2026-10-21","content-type":"application/json"},
+   body:JSON.stringify({
+    model:ANTHROPIC_MODEL,
+    max_tokens:maxTokens,
+    output_config:{effort:"low"},
+    system:"You are the head scriptwriter at Tunnel Walk Media. Respect established fictional character canon, maintain visual continuity, and produce concise cinematic scripts with scene direction. Never modify canonical records or imply approval.",
+    messages:[{role:"user",content:prompt}]
+   }),
+   signal:ac.signal,
+  });
+ }catch(e){
+  if(ac.signal.aborted)throw Error("Claude generation timed out. The provider may have processed the request: inspect its usage before retrying.");
+  throw Error("Claude API connection failed: "+(e instanceof Error?e.name:"network_error"));
+ }finally{clearTimeout(timeout);}
+ const body=await response.json().catch(()=>({})) as Record<string,unknown>;
+ if(!response.ok){
+   const err=(body.error&&typeof body.error==="object"?body.error:{}) as Record<string,unknown>;
+   const code=String(err.type??"unknown").slice(0,75);
+   const msg=response.status===429?"Rate limit / quota reached; check Anthropic console.":
+     response.status===402?"Anthropic billing or prepaid credits required.":
+     response.status===401?"Anthropic credential rejected.":
+     response.status===404?"Configured Claude model unavailable to this workspace.":
+     response.status===400?"Provider rejected parameters or prompt; check model configuration.":
+     "Claude request failed; inspect provider diagnostics.";
+   throw Error("Anthropic HTTP "+response.status+" ("+code+"). "+msg);
+ }
+ const blocks=Array.isArray(body.content)?body.content as Array<Record<string,unknown>>:[];
+ const output=blocks.filter(b=>b.type==="text"&&typeof b.text==="string").map(b=>b.text as string).join("\n");
+ if(!output)throw Error("Claude response contained no usable script text; check provider usage before retrying.");
+ return {text:output,usage:body.usage??null,model:body.model??ANTHROPIC_MODEL};
+}
+
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS") return new Response(null,{status:204,headers:cors(req)});
   try {
     const who=await member(req);
     if(!who) return reply(req,{error:"Not authenticated or not an administrator"},403);
     const cfg=await settings();
-    const ready=Boolean(OPENAI_API_KEY&&OPENAI_TEXT_MODEL);
+    const ready=Boolean(ANTHROPIC_API_KEY&&ANTHROPIC_MODEL&&cfg.text_provider==="anthropic");
     if(req.method==="GET"){
       const url=new URL(req.url);
       const episodeId=url.searchParams.get("episode_id");
@@ -147,7 +189,7 @@ Deno.serve(async(req:Request)=>{
       if(episodeId) query=query.eq("episode_id",episodeId);
       const {data,error}=await query;
       if(error)throw Error("Unable to list production jobs");
-      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd}});
+      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,text_provider:"anthropic",text_model:ANTHROPIC_MODEL||null,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd}});
     }
     if(req.method!=="POST") return reply(req,{error:"Method not allowed"},405);
     if(!["owner","editor","producer"].includes(who.role)) return reply(req,{error:"Production role required"},403);
@@ -156,14 +198,14 @@ Deno.serve(async(req:Request)=>{
     if(input.action==="queue"){
       const episodeId=String(input.episode_id??"");
       const kind=input.kind as Kind;
-      const mode=input.mode==="openai_text"?"openai_text":"prompt_preview";
+      const mode=input.mode==="anthropic_text"?"anthropic_text":"prompt_preview";
       if(!/^[0-9a-f]{8}-[0-9a-f-]{27,36}$/i.test(episodeId)||!kinds.includes(kind)) return reply(req,{error:"Invalid episode or job type"},400);
-      if(mode==="openai_text"&&(!ready||cfg.ai_enabled!==true)) return reply(req,{error:"Paid AI is disabled or provider credentials/model are missing"},409);
-      if(mode==="openai_text"&&cfg.pilot_mode===true&& (kind!=="script_draft"||episodeId!==cfg.pilot_episode_id)) return reply(req,{error:"Paid pilot is limited to The Tryout script draft"},409);
+      if(mode==="anthropic_text"&&(!ready||cfg.ai_enabled!==true)) return reply(req,{error:"Paid AI is disabled or provider credentials/model are missing"},409);
+      if(mode==="anthropic_text"&&cfg.pilot_mode===true&& (kind!=="script_draft"||episodeId!==cfg.pilot_episode_id)) return reply(req,{error:"Paid pilot is limited to The Tryout script draft"},409);
       const {data:episode,error:epError}=await admin.from("episodes")
         .select("id,content_version,stage").eq("id",episodeId).single();
       if(epError||!episode)return reply(req,{error:"Episode not found"},404);
-      if(mode==="openai_text"&& episode.stage!=="producing")
+      if(mode==="anthropic_text"&& episode.stage!=="producing")
         return reply(req,{error:"Approve story and production before paid generation"},409);
       const {count}=await admin.from("production_jobs").select("id",{head:true,count:"exact"})
         .eq("requested_by",who.id).gte("created_at",new Date(Date.now()-86400000).toISOString());
@@ -173,12 +215,12 @@ Deno.serve(async(req:Request)=>{
       const {data,error}=await admin.from("production_jobs")
         .insert({
           episode_id:episodeId,job_type:kind,run_mode:mode,state:"queued",
-          requested_by:who.id,provider:mode==="openai_text"?"openai":null,
-          model_id:mode==="openai_text"?OPENAI_TEXT_MODEL:null,
+          requested_by:who.id,provider:mode==="anthropic_text"?"anthropic":null,
+          model_id:mode==="anthropic_text"?ANTHROPIC_MODEL:null,
           input_version:episode.content_version,input_snapshot:packageData.snapshot,
           prompt_text:packageData.prompt,idempotency_key:idempotency,
-          max_attempts:1,estimated_cost_usd:mode==="openai_text"?Number(cfg.max_job_estimated_usd??0.1):0,
-          budget_usd:mode==="openai_text"?Number(cfg.max_job_estimated_usd??0.1):0
+          max_attempts:1,estimated_cost_usd:mode==="anthropic_text"?Number(cfg.max_job_estimated_usd??0.1):0,
+          budget_usd:mode==="anthropic_text"?Number(cfg.max_job_estimated_usd??0.1):0
         }).select("id,state,run_mode,job_type").single();
       if(error)throw Error("Unable to queue job");
       await admin.from("workflow_events").insert({episode_id:episodeId,job_id:data.id,
@@ -191,12 +233,12 @@ Deno.serve(async(req:Request)=>{
       const {data:job,error:jobError}=await admin.from("production_jobs").select("*").eq("id",id).single();
       if(jobError||!job)return reply(req,{error:"Job not found"},404);
       if(job.state!=="queued")return reply(req,{error:"Job is not queued"},409);
-      if(job.run_mode==="openai_text"&&cfg.pilot_mode===true&&(job.job_type!=="script_draft"||job.episode_id!==cfg.pilot_episode_id))return reply(req,{error:"Paid pilot limits apply"},409);
+      if(job.run_mode==="anthropic_text"&&cfg.pilot_mode===true&&(job.job_type!=="script_draft"||job.episode_id!==cfg.pilot_episode_id))return reply(req,{error:"Paid pilot limits apply"},409);
       const {data:episode}=await admin.from("episodes").select("content_version").eq("id",job.episode_id).single();
       if(!episode||episode.content_version!==job.input_version)
         return reply(req,{error:"The episode has changed; create a fresh job"},409);
       let claimed=false;
-      if(job.run_mode==="openai_text"){
+      if(job.run_mode==="anthropic_text"){
         if(!ready||cfg.ai_enabled!==true)return reply(req,{error:"Paid AI disabled or unconfigured"},409);
         const {data,error}=await admin.rpc("claim_ai_production_job",{p_job_id:id});
         if(error)return reply(req,{error:error.message},409);
@@ -213,18 +255,18 @@ Deno.serve(async(req:Request)=>{
       try{
         const refreshed=await buildPrompt(job.episode_id,job.job_type as Kind);
         // For preview: output is a ready-to-use creative brief, not AI-generated material.
-        const generated=job.run_mode==="openai_text"
-          ? await invokeOpenAI(refreshed.prompt,Math.min(2000,Math.max(100,Number(cfg.max_output_tokens??1200))))
+        const generated=job.run_mode==="anthropic_text"
+          ? await invokeClaude(refreshed.prompt,Math.min(2200,Math.max(400,Number(cfg.max_output_tokens??1800))))
           : {text:refreshed.prompt,usage:null,model:null};
         const {data,error}=await admin.from("production_jobs").update({
-          state:job.run_mode==="openai_text"?"needs_review":"completed",
+          state:job.run_mode==="anthropic_text"?"needs_review":"completed",
           prompt_text:refreshed.prompt,output_text:generated.text,usage_tokens:generated.usage,
           model_id:generated.model,completed_at:new Date().toISOString(),
           updated_at:new Date().toISOString(),
         }).eq("id",id).select("id,state,run_mode,output_text,usage_tokens").single();
         if(error)throw Error("Could not persist job output");
         await admin.from("workflow_events").insert({episode_id:job.episode_id,job_id:id,event_type:"production_completed",
-          detail:{actor:who.id,mode:job.run_mode,review_required:job.run_mode==="openai_text"}});
+          detail:{actor:who.id,mode:job.run_mode,review_required:job.run_mode==="anthropic_text"}});
         return reply(req,{job:data});
       }catch(error){
         const message=error instanceof Error?error.message:"Unknown provider failure";
