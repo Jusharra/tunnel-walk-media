@@ -1,0 +1,223 @@
+import { createClient } from "npm:@supabase/supabase-js@2.89.0";
+
+const API_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
+const OPENAI_TEXT_MODEL = Deno.env.get("OPENAI_TEXT_MODEL") ?? "";
+const admin = createClient(API_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const kinds = ["script_draft", "storyboard_draft", "video_prompt", "continuity_review"] as const;
+type Kind = typeof kinds[number];
+const origins = Deno.env.get("SITE_ORIGIN")?.split(",").map(x => x.trim()) ?? [];
+const cors = (req: Request) => {
+  const origin = req.headers.get("origin") ?? "";
+  const allowed = origins.includes(origin) || /^https:\/\/(?:[a-z0-9-]+--)?tunnel-walk-media\.netlify\.app$/.test(origin);
+  return {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": allowed ? origin : "https://tunnel-walk-media.netlify.app",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Vary": "Origin",
+    "Cache-Control": "no-store",
+  };
+};
+const reply = (req: Request, data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: cors(req) });
+
+function clip(value: unknown, max = 6000) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+async function member(req: Request) {
+  const auth = req.headers.get("authorization") ?? "";
+  const jwt = auth.replace(/^Bearer\s+/i, "").trim();
+  if (!jwt) return null;
+  const { data, error } = await admin.auth.getUser(jwt);
+  if (error || !data.user) return null;
+  const { data: membership, error: memberError } = await admin.from("admin_members")
+    .select("role").eq("user_id", data.user.id).maybeSingle();
+  if (memberError || !membership) return null;
+  return { id: data.user.id, role: membership.role as string };
+}
+
+async function settings() {
+  const { data, error } = await admin.from("app_settings").select("value")
+    .eq("key", "production_engine").single();
+  if (error || !data?.value) throw Error("Production settings unavailable");
+  return data.value as Record<string, unknown>;
+}
+
+async function buildPrompt(episodeId: string, type: Kind) {
+  const { data: ep, error } = await admin.from("episodes")
+    .select("id,title,episode_number,stage,content_version,logline,beats,script,video_prompt,panel_prompts,continuity_notes,arc_id,universe_id")
+    .eq("id", episodeId).single();
+  if (error || !ep) throw Error("Episode not found");
+  const { data: links } = await admin.from("episode_entities").select("entity_id").eq("episode_id",episodeId);
+  const ids = (links??[]).map(x => x.entity_id);
+  const { data: entities } = ids.length
+    ? await admin.from("world_entities").select("name,kind,role,look_notes,personality_voice,on_field,off_field,prompt_snippet")
+        .in("id",ids).limit(30)
+    : { data: [] };
+  const arc = ep.arc_id
+    ? await admin.from("story_arcs").select("title,summary,direction,season").eq("id",ep.arc_id).maybeSingle()
+    : { data: null };
+  const instructions: Record<Kind,string> = {
+    script_draft: "Write an original, cinematic 35-60 second short-form episode draft with HOOK, 4-6 scenes, sparse dialogue, visual directions, off-field emotional stakes, and a closing cliffhanger. Keep characters consistent. Mark all dialogue fictional.",
+    storyboard_draft: "Produce a shot-by-shot webtoon storyboard: six vertical 9:16 panels. For each panel include framing, recurring-character look, action, lighting, caption/dialogue, and a continuity checklist. This is text direction, not generated images.",
+    video_prompt: "Write a production-ready original 15-20 second vertical 9:16 animated-video shot list with timestamped cuts, precise camera moves, lighting, character/jersey continuity, ambient audio, and negative constraints. Do not claim video was rendered.",
+    continuity_review: "Audit this episode against the provided world bible and story arc. Identify character, jersey, timeline, locations, plot repetition, and visual continuity risks. Return findings with severity and recommended corrections; never fabricate a passing score.",
+  };
+  const canonical = (entities??[]).map((x:Record<string,unknown>) =>
+    "- "+clip(x.name,120)+" ("+clip(x.kind,40)+") "+
+    [x.role,x.look_notes,x.personality_voice,x.on_field,x.off_field,x.prompt_snippet]
+      .map(y=>clip(y,800)).filter(Boolean).join(" | ")
+  ).join("\n");
+  const input = [
+    "TUNNEL WALK MEDIA — FICTIONAL ORIGINAL SPORTS STORYTELLING",
+    "Task: "+type,
+    instructions[type],
+    "Rules: never reproduce league footage, real likenesses, copyrighted logos or news copy. All characters and organizations are fictional; use original assets. No publication without explicit release approval.",
+    "Universe: Bay City Ironhawks | original fiction.",
+    "Episode: "+clip(ep.title,180)+" #"+ep.episode_number+" | draft v"+ep.content_version,
+    "Logline: "+clip(ep.logline,3000),
+    "Story beats: "+clip(ep.beats,5000),
+    "Existing script context: "+clip(ep.script,9000),
+    "Existing visual notes: "+clip(type==="storyboard_draft"?ep.panel_prompts:ep.video_prompt,4000),
+    "Known continuity notes: "+clip(ep.continuity_notes,1800),
+    "Story arc: "+clip(arc.data?.title,180)+" / "+clip(arc.data?.summary,2000)+" / "+clip(arc.data?.direction,1500),
+    "World bible reference (canonical; flag contradictions instead of silently reconciling):",
+    canonical || "No linked world bible entries. Flag as missing data.",
+    "Output plain text with clear section headings. Do not mutate canonical records.",
+  ].join("\n\n").slice(0,28000);
+  return { prompt:input, snapshot: {
+    episode_id:ep.id,episode_version:ep.content_version,title:ep.title,
+    source_entity_count:ids.length,kind:type,generated_at:new Date().toISOString(),
+  }};
+}
+
+async function invokeOpenAI(prompt:string, maxTokens:number) {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method:"POST",
+    headers:{"Authorization":"Bearer "+OPENAI_API_KEY,"Content-Type":"application/json"},
+    body:JSON.stringify({
+      model:OPENAI_TEXT_MODEL,
+      instructions:"You are a rigorous fiction production assistant. Follow the provided task and continuity canon. Respond only with the requested creative work.",
+      input:prompt,
+      max_output_tokens:maxTokens,
+      store:false,
+    }),
+    signal:AbortSignal.timeout(25000),
+  });
+  const body = await response.json().catch(()=>({})) as Record<string,unknown>;
+  if(!response.ok) throw Error("AI provider failed (HTTP "+response.status+")");
+  const entries=Array.isArray(body.output)?body.output as Array<Record<string,unknown>>:[];
+  const output=entries.flatMap(e=>Array.isArray(e.content)?e.content as Array<Record<string,unknown>>:[])
+    .filter(e=>e.type==="output_text"&&typeof e.text==="string").map(e=>e.text as string).join("\n");
+  if(!output) throw Error("AI provider returned no text output");
+  return { text:output, usage:body.usage??null, model:body.model??OPENAI_TEXT_MODEL };
+}
+
+Deno.serve(async(req:Request)=>{
+  if(req.method==="OPTIONS") return new Response(null,{status:204,headers:cors(req)});
+  try {
+    const who=await member(req);
+    if(!who) return reply(req,{error:"Not authenticated or not an administrator"},403);
+    const cfg=await settings();
+    const ready=Boolean(OPENAI_API_KEY&&OPENAI_TEXT_MODEL);
+    if(req.method==="GET"){
+      const url=new URL(req.url);
+      const episodeId=url.searchParams.get("episode_id");
+      let query=admin.from("production_jobs")
+        .select("id,episode_id,job_type,run_mode,state,provider,model_id,attempts,cost_usd,estimated_cost_usd,prompt_text,output_text,error_details,input_snapshot,usage_tokens,created_at,completed_at")
+        .order("created_at",{ascending:false}).limit(60);
+      if(episodeId) query=query.eq("episode_id",episodeId);
+      const {data,error}=await query;
+      if(error)throw Error("Unable to list production jobs");
+      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd}});
+    }
+    if(req.method!=="POST") return reply(req,{error:"Method not allowed"},405);
+    if(!["owner","editor","producer"].includes(who.role)) return reply(req,{error:"Production role required"},403);
+    let input:Record<string,unknown>;
+    try{input=await req.json();}catch{return reply(req,{error:"Invalid JSON"},400);}
+    if(input.action==="queue"){
+      const episodeId=String(input.episode_id??"");
+      const kind=input.kind as Kind;
+      const mode=input.mode==="openai_text"?"openai_text":"prompt_preview";
+      if(!/^[0-9a-f]{8}-[0-9a-f-]{27,36}$/i.test(episodeId)||!kinds.includes(kind)) return reply(req,{error:"Invalid episode or job type"},400);
+      if(mode==="openai_text"&&(!ready||cfg.ai_enabled!==true)) return reply(req,{error:"Paid AI is disabled or provider credentials/model are missing"},409);
+      const {data:episode,error:epError}=await admin.from("episodes")
+        .select("id,content_version,stage").eq("id",episodeId).single();
+      if(epError||!episode)return reply(req,{error:"Episode not found"},404);
+      if(mode==="openai_text"&& !["producing","story_approved"].includes(episode.stage))
+        return reply(req,{error:"Approve story and production before paid generation"},409);
+      const {count}=await admin.from("production_jobs").select("id",{head:true,count:"exact"})
+        .eq("requested_by",who.id).gte("created_at",new Date(Date.now()-86400000).toISOString());
+      if((count??0)>=25) return reply(req,{error:"Daily request count limit reached"},429);
+      const packageData=await buildPrompt(episodeId,kind);
+      const idempotency=crypto.randomUUID();
+      const {data,error}=await admin.from("production_jobs")
+        .insert({
+          episode_id:episodeId,job_type:kind,run_mode:mode,state:"queued",
+          requested_by:who.id,provider:mode==="openai_text"?"openai":null,
+          model_id:mode==="openai_text"?OPENAI_TEXT_MODEL:null,
+          input_version:episode.content_version,input_snapshot:packageData.snapshot,
+          prompt_text:packageData.prompt,idempotency_key:idempotency,
+          max_attempts:1,estimated_cost_usd:mode==="openai_text"?Number(cfg.max_job_estimated_usd??0.1):0,
+          budget_usd:mode==="openai_text"?Number(cfg.max_job_estimated_usd??0.1):0
+        }).select("id,state,run_mode,job_type").single();
+      if(error)throw Error("Unable to queue job");
+      await admin.from("workflow_events").insert({episode_id:episodeId,job_id:data.id,
+        event_type:"production_queued",detail:{mode,kind,actor:who.id,episode_version:episode.content_version}});
+      return reply(req,{job:data},201);
+    }
+    if(input.action==="execute"){
+      const id=String(input.job_id??"");
+      if(!/^[0-9a-f]{8}-[0-9a-f-]{27,36}$/i.test(id))return reply(req,{error:"Invalid job id"},400);
+      const {data:job,error:jobError}=await admin.from("production_jobs").select("*").eq("id",id).single();
+      if(jobError||!job)return reply(req,{error:"Job not found"},404);
+      if(job.state!=="queued")return reply(req,{error:"Job is not queued"},409);
+      const {data:episode}=await admin.from("episodes").select("content_version").eq("id",job.episode_id).single();
+      if(!episode||episode.content_version!==job.input_version)
+        return reply(req,{error:"The episode has changed; create a fresh job"},409);
+      let claimed=false;
+      if(job.run_mode==="openai_text"){
+        if(!ready||cfg.ai_enabled!==true)return reply(req,{error:"Paid AI disabled or unconfigured"},409);
+        const {data,error}=await admin.rpc("claim_ai_production_job",{p_job_id:id});
+        if(error)return reply(req,{error:error.message},409);
+        claimed=data===true;
+      }else{
+        const {data,error}=await admin.from("production_jobs").update({
+          state:"running",started_at:new Date().toISOString(),attempts:job.attempts+1,
+          updated_at:new Date().toISOString(),
+        }).eq("id",id).eq("state","queued").select("id").maybeSingle();
+        if(error)throw Error("Job claim failed");
+        claimed=Boolean(data);
+      }
+      if(!claimed)return reply(req,{error:"Job already claimed"},409);
+      try{
+        const refreshed=await buildPrompt(job.episode_id,job.job_type as Kind);
+        // For preview: output is a ready-to-use creative brief, not AI-generated material.
+        const generated=job.run_mode==="openai_text"
+          ? await invokeOpenAI(refreshed.prompt,Math.min(2000,Math.max(100,Number(cfg.max_output_tokens??1200))))
+          : {text:refreshed.prompt,usage:null,model:null};
+        const {data,error}=await admin.from("production_jobs").update({
+          state:job.run_mode==="openai_text"?"needs_review":"completed",
+          prompt_text:refreshed.prompt,output_text:generated.text,usage_tokens:generated.usage,
+          model_id:generated.model,completed_at:new Date().toISOString(),
+          updated_at:new Date().toISOString(),
+        }).eq("id",id).select("id,state,run_mode,output_text,usage_tokens").single();
+        if(error)throw Error("Could not persist job output");
+        await admin.from("workflow_events").insert({episode_id:job.episode_id,job_id:id,event_type:"production_completed",
+          detail:{actor:who.id,mode:job.run_mode,review_required:job.run_mode==="openai_text"}});
+        return reply(req,{job:data});
+      }catch(error){
+        const message=error instanceof Error?error.message:"Unknown provider failure";
+        await admin.from("production_jobs").update({state:"failed",error_details:message.slice(0,300),
+          completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",id);
+        return reply(req,{error:message},502);
+      }
+    }
+    return reply(req,{error:"Unknown action"},400);
+  }catch(error){
+    return reply(req,{error:error instanceof Error?error.message:"Internal production error"},500);
+  }
+});

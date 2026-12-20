@@ -1,0 +1,44 @@
+import {useEffect,useState} from "react";
+import {supabase} from "./lib/supabase";
+import type {Episode} from "./lib/supabase";
+type Job={id:string;episode_id:string;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string};
+type Settings={ai_enabled:boolean;provider_ready:boolean};
+async function request(method:"GET"|"POST",body?:object){
+ if(!supabase)throw Error("Backend unavailable");
+ const {data,error}=await supabase.functions.invoke("production-engine",{method,...(body?{body}:{})});
+ if(error)throw Error(error.message);if(data?.error)throw Error(data.error);
+ return data as {jobs?:Job[];job?:Job;production?:Settings};
+}
+const tasks=[["script_draft","Script draft"],["storyboard_draft","Storyboard"],["video_prompt","Video direction"],["continuity_review","Continuity audit"]];
+export default function ProductionStudio({episodes}:{episodes:Episode[]}){
+ const [episodeId,setEpisodeId]=useState("");const [type,setType]=useState("script_draft");
+ const [mode,setMode]=useState("prompt_preview");const [jobs,setJobs]=useState<Job[]>([]);
+ const [settings,setSettings]=useState<Settings|null>(null);const [selected,setSelected]=useState<Job|null>(null);
+ const [busy,setBusy]=useState("");const [error,setError]=useState("");const [message,setMessage]=useState("");
+ useEffect(()=>{if(episodes.length&&!episodeId)setEpisodeId(episodes[0].id)},[episodes,episodeId]);
+ async function refresh(){try{const r=await request("GET");setJobs(r.jobs??[]);setSettings(r.production??null)}catch(e){setError(String(e))}}
+ useEffect(()=>{void refresh()},[]);
+ async function queue(){setBusy("queue");setError("");setMessage("");
+   try{const r=await request("POST",{action:"queue",episode_id:episodeId,kind:type,mode});setMessage("Job queued. Select Run to execute.");if(r.job)setSelected(r.job);await refresh()}
+   catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy("")}
+ }
+ async function run(job:Job){setBusy(job.id);setError("");setMessage("");
+   try{const r=await request("POST",{action:"execute",job_id:job.id});if(r.job)setSelected(r.job);setMessage("Output saved. Nothing was published or changed in the episode.");await refresh()}
+   catch(e){setError(e instanceof Error?e.message:String(e));await refresh()}finally{setBusy("")}
+ }
+ const ready=Boolean(settings?.ai_enabled&&settings?.provider_ready);
+ return <div className="content-container production-page"><div className="page-top"><div><p className="eyebrow">TUNNEL WALK / CREATIVE SYSTEM</p><h1>Production Engine.</h1><p className="subtitle">Queue original scripts, storyboard briefs, video prompts, and continuity audits.</p></div><button className="secondary" onClick={()=>void refresh()}>Refresh</button></div>
+ <div className="production-banner"><strong>PRODUCTION BACKEND CONNECTED</strong><span>Free creative briefs: ready</span><span>Paid AI text: {ready?"enabled":"disabled"}</span><span>Publishing: not connected</span></div>
+ <div className="production-grid"><section className="production-panel"><p className="eyebrow">01 / CREATE JOB</p>
+ <label className="field-label" htmlFor="episode-select">EPISODE</label><select id="episode-select" value={episodeId} onChange={e=>setEpisodeId(e.target.value)}>{episodes.map(e=><option key={e.id} value={e.id}>EP {e.episode_number} · {e.title}</option>)}</select>
+ <label className="field-label" htmlFor="task-select">TASK</label><select id="task-select" value={type} onChange={e=>setType(e.target.value)}>{tasks.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
+ <label className="field-label" htmlFor="mode-select">MODE</label><select id="mode-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="prompt_preview">Creative brief · no external AI charge</option><option value="openai_text" disabled={!ready}>Paid AI text draft · {ready?"ready":"disabled"}</option></select>
+ <p className="production-tip">Outputs are saved separately and require review. This screen cannot publish episodes or generate video yet.</p>
+ <button className="primary" disabled={!episodeId||Boolean(busy)} onClick={()=>void queue()}>{busy==="queue"?"Queuing…":"Queue Production Job"}</button></section>
+ <section className="production-panel"><p className="eyebrow">02 / JOB QUEUE</p><h2>Recent jobs <span className="count-pill">{jobs.length}</span></h2>
+ {!jobs.length?<p className="muted">Queue a production brief to get started.</p>:<div className="production-list">{jobs.map(j=><div className="production-job" key={j.id}><button onClick={()=>setSelected(j)}><strong>{tasks.find(t=>t[0]===j.job_type)?.[1]??j.job_type}</strong><small>{episodes.find(e=>e.id===j.episode_id)?.title??"Episode"} · {j.run_mode==="prompt_preview"?"Creative brief":"AI draft"}</small></button><span>{j.state.replaceAll("_"," ")}</span>{j.state==="queued"&&<button className="production-run" disabled={Boolean(busy)} onClick={()=>void run(j)}>{busy===j.id?"Running…":"Run"}</button>}</div>)}</div>}</section></div>
+ {(error||message)&&<div role="status" className={error?"error-box":"production-message"}>{error||message}</div>}
+ {selected&&<section className="production-panel production-output"><div className="production-output-heading"><div><p className="eyebrow">03 / OUTPUT</p><h2>{tasks.find(t=>t[0]===selected.job_type)?.[1]} · {selected.state.replaceAll("_"," ")}</h2></div><button className="secondary" onClick={()=>setSelected(null)}>Close</button></div>
+ {selected.run_mode==="prompt_preview"&&<p className="muted">This is a creative prompt assembled from canon, not generated by an AI model.</p>}
+ {selected.output_text?<><pre>{selected.output_text}</pre><button className="secondary" onClick={()=>void navigator.clipboard.writeText(selected.output_text||"")}>Copy Output</button></>:<p className="muted">{selected.error_details||"Queue this job, then click Run."}</p>}</section>}</div>;
+}
