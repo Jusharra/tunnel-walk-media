@@ -31,7 +31,7 @@ function hiss(ctx:AudioContext,dest:AudioNode,at:number,duration:number,volume:n
 }
 export function scheduleSceneSounds(ctx:AudioContext,destination:AudioNode,origin:number){
  for(const e of soundTimeline){
-  const t=origin+e.at,g=e.gain;
+  const t=origin+e.at,g=e.gain*.32;
   switch(e.type){
    case "metal":tone(ctx,destination,t,410,.32,g*.45,"triangle",95);hiss(ctx,destination,t,.18,g*.5);break;
    case "foghorn":tone(ctx,destination,t,95,.95,g*.5,"sawtooth",84);break;
@@ -45,15 +45,43 @@ export function scheduleSceneSounds(ctx:AudioContext,destination:AudioNode,origi
   }
  }
 }
+export type VoicePlacement={at:number;duration:number;who:string;speed:number};
 export function scheduleVoiceAudio(ctx:AudioContext,destination:AudioNode,
- clips:Array<{at:number;buffer:AudioBuffer;who:string}>,origin:number){
- for(const clip of clips){
-  const src=ctx.createBufferSource();src.buffer=clip.buffer;
-  const g=ctx.createGain();g.gain.value=clip.who.includes("Owner")?.68:.86;
+ clips:Array<{at:number;buffer:AudioBuffer;who:string}>,origin:number):VoicePlacement[]{
+ const ordered=[...clips].sort((a,b)=>a.at-b.at);
+ const placed:VoicePlacement[]=[];
+ let lastEnd=0;
+ const compressor=ctx.createDynamicsCompressor();
+ compressor.threshold.value=-21;compressor.knee.value=14;
+ compressor.ratio.value=2.3;compressor.attack.value=.008;compressor.release.value=.16;
+ compressor.connect(destination);
+ for(let i=0;i<ordered.length;i++){
+  const clip=ordered[i],next=ordered[i+1];
+  // Preserve story order and short pauses; modest time compression minimizes overlap.
+  const start=Math.max(clip.at,lastEnd+.22);
+  const sceneBound=clip.at<12?12:clip.at<20?20:clip.at<28?28:clip.at<38?38:50;
+  const nextBound=next?Math.max(start+.5,next.at-.20):sceneBound-.35;
+  const available=Math.max(.7,Math.min(sceneBound-.2,nextBound)-start);
+  const speed=Math.min(1.20,Math.max(.96,clip.buffer.duration/available));
+  const duration=clip.buffer.duration/speed;
+  // Never cut dialogue: flag scenes needing a script-level timing revision separately.
+  const source=ctx.createBufferSource();source.buffer=clip.buffer;source.playbackRate.value=speed;
+  const gain=ctx.createGain(),at=origin+start;
+  const envelope=.025;
+  const volume=clip.who.includes("Owner")?.85:1;
+  gain.gain.setValueAtTime(.0001,at);
+  gain.gain.linearRampToValueAtTime(volume,at+envelope);
+  gain.gain.setValueAtTime(volume,at+Math.max(envelope,duration-.09));
+  gain.gain.linearRampToValueAtTime(.0001,at+duration);
   if(clip.who.includes("Owner")){
-   const band=ctx.createBiquadFilter();band.type="bandpass";band.frequency.value=1550;band.Q.value=.65;
-   src.connect(band).connect(g).connect(destination);
-  }else src.connect(g).connect(destination);
-  src.start(origin+clip.at);
+   // Slight radio filtering without the harsh high-Q scratch of the original version.
+   const hp=ctx.createBiquadFilter();hp.type="highpass";hp.frequency.value=210;
+   const lp=ctx.createBiquadFilter();lp.type="lowpass";lp.frequency.value=4100;
+   source.connect(hp).connect(lp).connect(gain).connect(compressor);
+  }else source.connect(gain).connect(compressor);
+  source.start(at);
+  placed.push({at:start,duration,who:clip.who,speed});
+  lastEnd=start+duration;
  }
+ return placed;
 }
