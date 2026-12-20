@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 import MediaStudio from "./MediaStudio";
+import StoryboardPipeline from "./StoryboardPipeline";
 import ProviderHealth from "./ProviderHealth";
 import type {Episode} from "./lib/supabase";
 type Job={id:string;episode_id:string;input_version?:number;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string;result?:{quality_status?:string;quality_reason?:string;stop_reason?:string;editorial_status?:string}|null};
@@ -124,5 +125,5 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
      <button className="primary" disabled={Boolean(busy)} onClick={()=>void reviewScript("approved")}>Approve and save episode script</button>
    </div>:<p className="muted">Only owners and editors can make editorial decisions.</p>}
   </div>}
- </section>} <MediaStudio episodes={episodes}/></div>;
+ </section>} <StoryboardPipeline episodes={episodes}/><MediaStudio episodes={episodes}/></div>;
 }

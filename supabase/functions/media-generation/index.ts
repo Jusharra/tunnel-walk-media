@@ -116,6 +116,7 @@ Deno.serve(async(req:Request)=>{
    const kind=input.kind==="image_panel"?"image_panel":input.kind==="voiceover"?"voiceover":null;
    const mode=input.mode==="openai_media"?"openai_media":"prompt_preview";
    if(!idPattern.test(episodeId)||!kind)return respond(req,{error:"Invalid media request"},400);
+   if(mode==="openai_media"&&kind==="image_panel")return respond(req,{error:"Storyboard image rendering now requires approved character visual references. Use Storyboard Pipeline in Production Engine."},409);
    if(mode==="openai_media"&&opts.pilot_mode===true&&(kind!=="image_panel"||episodeId!==opts.pilot_episode_id))return respond(req,{error:"Paid pilot is limited to The Tryout image panel"},409);
    if(mode==="openai_media"&&!status[kind==="image_panel"?"image_ready":"voice_ready"])
     return respond(req,{error:"Paid media provider is not enabled or configured"},409);
@@ -146,6 +147,8 @@ Deno.serve(async(req:Request)=>{
    const {data:job,error}=await db.from("production_jobs").select("*").eq("id",jobId).single();
    if(error||!job||!["image_panel","voiceover"].includes(job.job_type))return respond(req,{error:"Media job not found"},404);
    if(job.state!=="queued")return respond(req,{error:"Job is not pending"},409);
+   if(job.run_mode==="openai_media"&&job.job_type==="image_panel")return respond(req,{error:"Legacy image jobs may not bypass the approved-reference pipeline. Use the Storyboard Pipeline."},409);
+
    if(job.run_mode==="openai_media"&&opts.pilot_mode===true&&(job.job_type!=="image_panel"||job.episode_id!==opts.pilot_episode_id))return respond(req,{error:"Paid pilot limits apply"},409);
    const {data:ep}=await db.from("episodes").select("stage,content_version").eq("id",job.episode_id).single();
    if(!ep||ep.content_version!==job.input_version)return respond(req,{error:"Episode changed, create a new job"},409);

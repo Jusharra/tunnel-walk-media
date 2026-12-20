@@ -1,0 +1,178 @@
+import {useEffect,useState} from "react";
+import type {Episode} from "./lib/supabase";
+import {supabase} from "./lib/supabase";
+
+type Shot={
+ id:string;episode_id:string;episode_version:number;shot_number:number;scene_key:string;
+ scene_title:string;script_excerpt:string;prompt_text:string;status:string;
+ reference_manifest:Array<{character_name:string;entity_id:string;asset_id:string;design_id:string}>;
+ missing_references?:string[];reference_characters?:string[];approved_reference_count?:number;
+ required_character_count?:number;dependency_error?:string;job_id:string|null;
+ asset_id:string|null;signed_url:string|null;
+};
+type Production={image_ready:boolean;model:string|null;can_produce:boolean;can_approve:boolean;
+ pilot_image_jobs:number;estimate_usd:number;monthly_estimated_usd:number};
+type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string}};
+async function action(method:"GET"|"POST",body?:Record<string,unknown>){
+ if(!supabase)throw Error("Backend unavailable");
+ const {data,error}=await supabase.functions.invoke("storyboard-pipeline",{method,...(body?{body}:{})});
+ if(error){
+  const response=(error as {context?:Response}).context;
+  if(response&&typeof response.json==="function"){
+   const json=await response.json().catch(()=>null) as {error?:string}|null;
+   if(json?.error)throw Error(json.error);
+  }
+  throw Error(error.message);
+ }
+ if(data?.error)throw Error(data.error);
+ return data as Payload;
+}
+export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
+ const [episodeId,setEpisodeId]=useState("");
+ const [shots,setShots]=useState<Shot[]>([]);
+ const [selectedId,setSelectedId]=useState("");
+ const [production,setProduction]=useState<Production|null>(null);
+ const [busy,setBusy]=useState("");
+ const [error,setError]=useState("");
+ const [notice,setNotice]=useState("");
+ const [reviewNote,setReviewNote]=useState("");
+ useEffect(()=>{
+  if(!episodeId&&episodes.length){
+   const pilot=episodes.find(e=>e.title==="The Tryout");
+   setEpisodeId(pilot?.id??episodes[0].id);
+  }
+ },[episodes,episodeId]);
+ async function refresh(){
+  try{
+   const result=await action("GET");
+   setShots(result.shots??[]);setProduction(result.production??null);
+  }catch(e){setError(e instanceof Error?e.message:String(e))}
+ }
+ useEffect(()=>{void refresh()},[]);
+ const episode=episodes.find(e=>e.id===episodeId);
+ const episodeShots=shots.filter(s=>s.episode_id===episodeId&&s.episode_version===episode?.content_version)
+  .sort((a,b)=>a.shot_number-b.shot_number);
+ const selected=episodeShots.find(s=>s.id===selectedId)??episodeShots[0]??null;
+ const isCurrent=selected?.episode_version===episode?.content_version;
+ const missing=selected?.missing_references??[];
+ const canQueue=Boolean(production?.can_produce&&production.image_ready&&selected?.status==="draft"&&
+  isCurrent&&(selected?.approved_reference_count??0)>0&&missing.length===0&&!selected?.dependency_error);
+ const canRun=Boolean(production?.can_produce&&selected?.status==="queued"&&selected.job_id);
+ async function doAction(label:string,body:Record<string,unknown>,success:string){
+  setBusy(label);setError("");setNotice("");
+  try{
+   const result=await action("POST",body);
+   setNotice(result.existing?"This approved script version already has a storyboard plan.":success);
+   await refresh();
+  }catch(e){setError(e instanceof Error?e.message:String(e))}
+  finally{setBusy("")}
+ }
+ function prepare(){
+  void doAction("prepare",{action:"prepare",episode_id:episodeId},
+   "Storyboard shots prepared from the approved screenplay. No image API charges occurred.");
+ }
+ function queue(){
+  if(!selected)return;
+  void doAction("queue",{action:"queue_panel",shot_id:selected.id},
+   "Reference-locked storyboard job queued. Click Run separately to incur the API charge.");
+ }
+ function run(){
+  if(!selected)return;
+  void doAction("run",{action:"run_panel",shot_id:selected.id},
+   "Reference-guided storyboard image rendered privately. Editorial review is now required.");
+ }
+ function review(decision:"approved"|"rejected"){
+  if(!selected)return;
+  void doAction("review",{action:"review_panel",shot_id:selected.id,decision,note:reviewNote},
+   decision==="approved"?"Shot approved as a private storyboard asset. No publishing occurred.":
+    "Shot rejected; the private reference and audit trail remain available.");
+  setReviewNote("");
+ }
+ return <section className="storyboard-pipeline">
+  <div className="page-top"><div>
+   <p className="eyebrow">TUNNEL WALK / CANON-TO-SCENE</p><h1>Storyboard Pipeline.</h1>
+   <p className="subtitle">Approved screenplay → scene briefs → character reference checks → controlled image generation → visual review.</p>
+  </div><button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh storyboard</button></div>
+  <div className="production-banner">
+   <strong>REFERENCE-LOCKED PRODUCTION</strong>
+   <span>Paid image edits require approved character artwork</span>
+   <span>Sunburst: {production?.image_ready?"configured":"not configured"}</span>
+   <span>Publishing: disabled</span>
+  </div>
+  {error&&<div className="error-box" role="alert">{error}</div>}
+  {notice&&<div className="production-message" role="status">{notice}</div>}
+  <div className="production-grid">
+   <section className="production-panel">
+    <p className="eyebrow">07 / APPROVED STORY TO STORYBOARD</p>
+    <label className="field-label" htmlFor="storyboard-episode">APPROVED EPISODE</label>
+    <select id="storyboard-episode" value={episodeId} onChange={e=>{
+     setEpisodeId(e.target.value);setSelectedId("");setError("");setNotice("");
+    }}>
+     {episodes.map(e=><option key={e.id} value={e.id}>EP {e.episode_number} · {e.title}</option>)}
+    </select>
+    <p className="muted">Episode content version: {episode?.content_version??"—"} · Stage: {episode?.stage??"—"}</p>
+    <p className="muted">Existing storyboard scenes for this version: <strong>{episodeShots.length}</strong>.</p>
+    <button className="primary" disabled={Boolean(busy)||!episodeId||!production?.can_produce}
+     onClick={prepare}>{busy==="prepare"?"Preparing…":"Prepare storyboard from approved script · Free"}</button>
+    <p className="production-tip">Preparing creates a free, versioned panel for each screenplay scene. It does not render images, change the script, or approve a design.</p>
+    <p className="eyebrow">08 / SCENE QUEUE</p>
+    <div className="storyboard-shot-list">
+     {!episodeShots.length?<p className="muted">No storyboard planned. Prepare the approved script to see scene-by-scene visual dependencies.</p>:
+      episodeShots.map(s=><button key={s.id} type="button"
+       className={"storyboard-shot-row "+(selected?.id===s.id?"active":"")}
+       onClick={()=>{setSelectedId(s.id);setReviewNote("")}}>
+        <span><strong>#{String(s.shot_number).padStart(2,"0")} · {s.scene_title}</strong>
+         <small>{s.status.replaceAll("_"," ")} · {s.required_character_count??0} on-screen characters</small></span>
+        <span className={s.missing_references?.length?"storyboard-warning":"storyboard-ready"}>
+         {s.missing_references?.length?"References missing":s.approved_reference_count?"References ready":"No reference detected"}
+        </span>
+       </button>)}
+    </div>
+   </section>
+   <section className="production-panel">
+    <p className="eyebrow">09 / SELECTED FRAME</p>
+    {!selected?<p className="muted">Select an approved episode and prepare its scenes.</p>:
+    <>
+     <h2>Frame {selected.shot_number}</h2>
+     <p className="muted">{selected.scene_title}</p>
+     {selected.signed_url?<img className="storyboard-image" src={selected.signed_url}
+       alt={"Generated storyboard frame "+selected.shot_number}/>:
+      <div className="storyboard-placeholder">Storyboard image not rendered<br/><small>Free scene instructions are available below.</small></div>}
+     <p className="eyebrow">APPROVED CHARACTER REFERENCES</p>
+     {selected.reference_characters?.length?<p className="muted">{selected.reference_characters.join(", ")}</p>:
+      <p className="muted">No approved character image currently attached to this shot.</p>}
+     {missing.length>0&&<div className="error-box" role="alert">
+      <strong>Visual dependency blocked.</strong><p>Missing approved character artwork: {missing.join(", ")}.</p>
+      <p>Visit Character Design to upload or generate and approve the official reference images.</p>
+     </div>}
+     {selected.dependency_error&&<div className="error-box">{selected.dependency_error}</div>}
+     <details className="storyboard-text"><summary>Approved script scene</summary><pre>{selected.script_excerpt}</pre></details>
+     <details className="storyboard-text"><summary>Complete image-generation prompt</summary><pre>{selected.prompt_text}</pre></details>
+     <div className="storyboard-actions">
+      {selected.status==="draft"&&<button className="secondary" disabled={Boolean(busy)||!canQueue}
+       onClick={queue}>Queue reference-guided Sunburst image</button>}
+      {selected.status==="queued"&&<button className="primary" disabled={Boolean(busy)||!canRun}
+       onClick={run}>Run Sunburst · Paid API request</button>}
+      {selected.status==="needs_review"&&<>
+       <p className="muted">Compare the generated image to the approved character references. Completing the render does not mean the panel is approved.</p>
+       <label htmlFor="storyboard-review-note" className="field-label">EDITORIAL REVIEW NOTE</label>
+       <textarea id="storyboard-review-note" value={reviewNote}
+        maxLength={2000} onChange={e=>setReviewNote(e.target.value)}/>
+       {production?.can_approve&&<>
+        <button className="secondary danger" disabled={Boolean(busy)||reviewNote.trim().length<10}
+         onClick={()=>review("rejected")}>Reject frame</button>
+        <button className="primary" disabled={Boolean(busy)}
+         onClick={()=>review("approved")}>Approve storyboard frame</button>
+       </>}
+      </>}
+      {["approved","rejected"].includes(selected.status)&&
+       <p className="production-message">Editorial decision: {selected.status}. This image remains private.</p>}
+     </div>
+     <p className="production-tip">Paid image estimate: ${Number(production?.estimate_usd??0.4).toFixed(2)}.
+      Monthly application estimate cap: ${Number(production?.monthly_estimated_usd??2).toFixed(2)}.
+      These are accounting estimates, not guaranteed charges. The paid pilot permits at most {production?.pilot_image_jobs??0} panel attempt(s).</p>
+    </>}
+   </section>
+  </div>
+ </section>;
+}
