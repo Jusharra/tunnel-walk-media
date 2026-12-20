@@ -38,6 +38,8 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
  const [notice,setNotice]=useState("");
  const [reviewNote,setReviewNote]=useState("");
  const [localFile,setLocalFile]=useState<File|null>(null);
+ const [sheetFile,setSheetFile]=useState<File|null>(null);
+ const [sheetLayout,setSheetLayout]=useState<"columns3"|"columns2">("columns3");
  useEffect(()=>{
   if(!episodeId&&episodes.length){
    const pilot=episodes.find(e=>e.title==="The Tryout");
@@ -103,6 +105,56 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
    }catch(e){setError(e instanceof Error?e.message:String(e))}
    finally{setBusy("")}
  }
+ async function importStoryboardSheet(){
+  if(!sheetFile||!supabase||!episode)return;
+  setBusy("sheet");setError("");setNotice("");
+  let completed=0;
+  try{
+   if(episodeShots.length!==6)throw Error("Contact-sheet import requires exactly six storyboard scenes.");
+   if(episodeShots.some(s=>s.status!=="draft"||s.asset_id||s.job_id))
+    throw Error("All six scenes must be empty drafts. Existing reviewed or queued scenes will not be overwritten.");
+   if(episodeShots.some(s=>s.missing_references?.length||s.dependency_error))
+    throw Error("Some scenes still require character references. Refresh and resolve dependencies first.");
+   if(!production?.can_produce)throw Error("Production workspace permissions required.");
+   if(!["image/jpeg","image/png","image/webp"].includes(sheetFile.type))
+    throw Error("Choose a PNG, JPEG or WebP storyboard contact sheet.");
+   const bitmap=await createImageBitmap(sheetFile);
+   try{
+    const cols=sheetLayout==="columns3"?3:2,rows=6/cols;
+    if(bitmap.width<cols*180||bitmap.height<rows*180)
+     throw Error("Contact sheet is too small; use at least 180 pixels per scene.");
+    const cw=bitmap.width/cols,ch=bitmap.height/rows;
+    for(let idx=0;idx<6;idx++){
+     const row=Math.floor(idx/cols),col=idx%cols,shot=episodeShots[idx];
+     const canvas=document.createElement("canvas");
+     canvas.width=Math.floor(cw);canvas.height=Math.floor(ch);
+     const ctx=canvas.getContext("2d");
+     if(!ctx)throw Error("Browser image processing is unavailable.");
+     ctx.drawImage(bitmap,col*cw,row*ch,cw,ch,0,0,canvas.width,canvas.height);
+     const blob=await new Promise<Blob>((resolve,reject)=>{
+      canvas.toBlob(b=>b?resolve(b):reject(Error("Could not encode scene "+(idx+1))),"image/jpeg",0.92);
+     });
+     if(blob.size<512||blob.size>5000000)
+      throw Error("Frame "+(idx+1)+" must be under 5 MB after splitting.");
+     const start=await action("POST",{action:"init_manual_panel",shot_id:shot.id,
+      mime_type:"image/jpeg",size_bytes:blob.size});
+     if(!start.upload)throw Error("Private upload token not issued for frame "+(idx+1));
+     const {error:upError}=await supabase.storage.from("production-private")
+      .uploadToSignedUrl(start.upload.path,start.upload.token,blob,
+       {contentType:"image/jpeg",upsert:false});
+     if(upError)throw Error("Frame "+(idx+1)+" upload failed: "+upError.message);
+     await action("POST",{action:"complete_manual_panel",upload_id:start.upload.id});
+     completed++;
+     setNotice("Imported "+completed+" of six frames privately. No images approved or published.");
+    }
+   }finally{bitmap.close()}
+   setSheetFile(null);
+   setNotice("Six storyboard scenes imported privately for visual review. Inspect each frame and approve individually. No API image-generation charges.");
+  }catch(e){
+   setError((e instanceof Error?e.message:String(e))+
+    (completed?" "+completed+" scene(s) were saved; refresh and review before retrying.":""));
+  }finally{await refresh();setBusy("")}
+ }
  function exportLocalPrompts(){
   downloadJson("tunnel-walk-storyboard-local-prompts.json",{
    schema_version:1,episode_id:episodeId,episode_title:episode?.title,
@@ -151,6 +203,25 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
     <button className="primary" disabled={Boolean(busy)||!episodeId||!production?.can_produce}
      onClick={prepare}>{busy==="prepare"?"Preparing…":"Prepare storyboard from approved script · Free"}</button>
     <p className="production-tip">Preparing creates a free, versioned panel for each screenplay scene. It does not render images, change the script, or approve a design.</p>
+    <div className="storyboard-manual-upload">
+     <p className="eyebrow">IMPORT A SIX-PANEL STORYBOARD SHEET · FREE</p>
+     <p className="muted">Bring in a six-scene contact sheet created in ChatGPT or another image editor. Your browser cuts it into six individual panels and saves them directly in the private Storyboard Pipeline. No desktop software needed, no paid generation request. All six frames must still be in Draft status.</p>
+     <label className="field-label" htmlFor="storyboard-sheet-layout">PANEL ARRANGEMENT</label>
+     <select id="storyboard-sheet-layout" value={sheetLayout}
+      onChange={e=>setSheetLayout(e.target.value as "columns3"|"columns2")}>
+      <option value="columns3">3 columns × 2 rows (left to right, top to bottom)</option>
+      <option value="columns2">2 columns × 3 rows (left to right, top to bottom)</option>
+     </select>
+     <input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Six-panel storyboard contact sheet"
+      onChange={e=>setSheetFile(e.target.files?.[0]??null)}/>
+     <button className="primary" disabled={!sheetFile||Boolean(busy)||episodeShots.length!==6||
+       episodeShots.some(s=>s.status!=="draft"||!!s.asset_id||!!s.job_id||!!s.missing_references?.length||!!s.dependency_error)}
+      onClick={()=>void importStoryboardSheet()}>
+      {busy==="sheet"?"Importing six scenes…":"Import all six panels for review · Free"}
+     </button>
+     <p className="muted">Import is private and never approves artwork automatically. Review the images against character canon and the actual approved screenplay before approving.</p>
+    </div>
+    <p className="muted">Optional offline backup (not required for contact-sheet import):</p>
     <button className="secondary" disabled={!episodeShots.length} onClick={exportLocalPrompts}>Download local ComfyUI scene prompts · Free</button>
     <p className="eyebrow">08 / SCENE QUEUE</p>
     <div className="storyboard-shot-list">
@@ -194,10 +265,15 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
        <button className="primary" disabled={Boolean(busy)||!canManual||!localFile}
         onClick={()=>void uploadManual()}>{busy==="manual"?"Uploading image…":"Upload local storyboard frame · Free"}</button>
       </div>}
-      {selected.status==="draft"&&<button className="secondary" disabled={Boolean(busy)||!canQueue}
-       onClick={queue}>Queue reference-guided Sunburst image</button>}
+      {selected.status==="draft"&&<div className="storyboard-manual-upload">
+       <p className="eyebrow">GENERATE A NEW SCENE IN THIS DASHBOARD · API</p>
+       <p className="muted">Uses the configured Sunburst/OpenAI image model with official character reference files. First queue the scene (no charge), then confirm Run (separately billable). ChatGPT/Astra subscription allowances do not apply to API usage. The pilot currently allows {production?.pilot_image_jobs??0} image attempt(s) total.</p>
+       <button className="secondary" disabled={Boolean(busy)||!canQueue}
+        onClick={queue}>Queue new reference-guided image · No charge yet</button>
+      </div>}
       {selected.status==="queued"&&<button className="primary" disabled={Boolean(busy)||!canRun}
-       onClick={run}>Run Sunburst · Paid API request</button>}
+       onClick={()=>{if(window.confirm("This triggers a separately billable image API request (estimated $"+Number(production?.estimate_usd??0.4).toFixed(2)+"). This is not covered by your ChatGPT/Astra subscription. Proceed?"))run()}}>
+       Confirm generation · Paid API request</button>}
       {selected.status==="needs_review"&&<>
        <p className="muted">Compare the generated image to the approved character references. Completing the render does not mean the panel is approved.</p>
        <label htmlFor="storyboard-review-note" className="field-label">EDITORIAL REVIEW NOTE</label>
