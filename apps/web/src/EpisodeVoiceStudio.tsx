@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {supabase} from "./lib/supabase";
 
 export type VoiceCue={key:string;who:string;text:string;at:number;voice:string;direction:string};
@@ -25,6 +25,10 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
  const [busy,setBusy]=useState("");
  const [error,setError]=useState("");
  const [notice,setNotice]=useState("");
+ const [recordingCue,setRecordingCue]=useState("");
+ const recorderRef=useRef<MediaRecorder|null>(null);
+ const [recordedClip,setRecordedClip]=useState<{key:string;blob:Blob;mime:string;url:string}|null>(null);
+ useEffect(()=>()=>{if(recordedClip?.url)URL.revokeObjectURL(recordedClip.url)},[recordedClip]);
  async function refresh(){
   if(!episodeId)return;
   try{const result=await voiceRequest(episodeId);setLibrary(result);onRefresh?.(result)}
@@ -37,6 +41,49 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
   try{
    await voiceRequest(episodeId,{action:"generate",cue_key:cue.key,confirm_paid_request:true});
    await refresh();setNotice("Generated "+cue.who+"'s voice privately. Listen and approve or reject it below.");
+  }catch(e){setError(e instanceof Error?e.message:String(e))}
+  finally{setBusy("")}
+ }
+ async function record(cue:VoiceCue){
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){
+   setError("Microphone recording is unsupported in this browser.");return;
+  }
+  const mime=["audio/webm;codecs=opus","audio/webm","audio/ogg;codecs=opus","audio/ogg"]
+   .find(m=>MediaRecorder.isTypeSupported(m));
+  if(!mime){setError("Browser voice recording requires WebM or OGG audio support.");return}
+  setError("");setNotice("");
+  try{
+   const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+   const recorder=new MediaRecorder(stream,{mimeType:mime});
+   const chunks:Blob[]=[];
+   recorderRef.current=recorder;setRecordingCue(cue.key);
+   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+   recorder.onstop=()=>{
+    stream.getTracks().forEach(t=>t.stop());setRecordingCue("");recorderRef.current=null;
+    const base=mime.split(";")[0],blob=new Blob(chunks,{type:base});
+    if(blob.size<512||blob.size>5000000){setError("Recording must contain audio and be under 5 MB.");return}
+    setRecordedClip({key:cue.key,blob,mime:base,url:URL.createObjectURL(blob)});
+    setNotice("Recorded "+cue.who+"'s line locally. Preview it, then save it privately for review. No API charges.");
+   };
+   recorder.onerror=()=>{stream.getTracks().forEach(t=>t.stop());setRecordingCue("");setError("Microphone recording failed")};
+   recorder.start();
+  }catch(e){setRecordingCue("");setError(e instanceof Error?e.message:String(e))}
+ }
+ async function saveRecording(){
+  if(!recordedClip||!supabase)return;
+  setBusy("recording");setError("");setNotice("");
+  try{
+   const {key,blob,mime}=recordedClip;
+   const init=await voiceRequest(episodeId,{action:"init_recording",cue_key:key,mime_type:mime,size_bytes:blob.size})
+    as VoiceLibrary&{upload?:{id:string;path:string;token:string}};
+   if(!init.upload)throw Error("Private microphone upload could not be initialized");
+   const {error:uploadError}=await supabase.storage.from("production-private")
+    .uploadToSignedUrl(init.upload.path,init.upload.token,blob,{contentType:mime,upsert:false});
+   if(uploadError)throw Error("Private recording upload failed: "+uploadError.message);
+   await voiceRequest(episodeId,{action:"complete_recording",cue_key:key,
+    path:init.upload.path,size_bytes:blob.size,mime_type:mime});
+   setRecordedClip(null);await refresh();
+   setNotice("Voice saved privately for editorial review. No AI credits or local software required.");
   }catch(e){setError(e instanceof Error?e.message:String(e))}
   finally{setBusy("")}
  }
@@ -53,6 +100,7 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
   <p className="eyebrow">CHARACTER VOICES / CANON-LOCKED DIALOGUE</p>
   <h2>Voice Casting & Dialogue</h2>
   <p className="muted">Nine screenplay-authentic dialogue cues from {episodeTitle}. Assigns consistent preset voices to Marcus, Coach Price, and supporting characters. Each generated line is saved privately, previewed, and approved before being mixed into a new render.</p>
+  <div className="production-message"><strong>Two ways to create a voice</strong><p><b>Generate AI voice:</b> uses provider credits with explicit confirmation. <b>Record voice:</b> use your microphone in this browser for free (no downloads or desktop software). Both routes require approval before they enter the episode.</p></div>
   <div className="production-message"><strong>API billing control</strong><p>AI voice generation is optional, separately billable and requires clicking Generate and confirming each request. Your ChatGPT/Astra subscription does not pay these API requests. You may also use an optional uploaded dialogue/music track in the renderer.</p></div>
   <p className="muted">{library?.disclosure??"Loading voice production provider…"}</p>
   {error&&<div className="error-box" role="alert">{error}</div>}
@@ -74,11 +122,23 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
       <button className="primary" disabled={Boolean(busy)} onClick={()=>void review(a,"approved")}>Approve this voice</button>
      </div>}
     </div>)}
-    {library.can_generate&&<button className="secondary" disabled={Boolean(busy)||existing.length>=2}
+    <div className="row-actions" style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:10}}>
+    {recordingCue===c.key?
+      <button className="secondary" onClick={()=>recorderRef.current?.stop()}>Stop voice recording</button>:
+      <button className="secondary" disabled={Boolean(busy)||Boolean(recordingCue)}
+       onClick={()=>void record(c)}>Record this dialogue · Free</button>}
+    {library.can_generate&&<button className="secondary" disabled={Boolean(busy)||existing.filter(a=>a.model).length>=2}
      onClick={()=>void generate(c)}>{busy===c.key?"Generating AI voice…":"Generate character voice · Paid API"}</button>}
+    </div>
+    {recordedClip?.key===c.key&&<div style={{marginTop:10}}>
+     <p className="muted">Your new microphone recording (not yet uploaded)</p>
+     <audio controls src={recordedClip.url} style={{width:"100%"}}/>
+     <button className="primary" disabled={Boolean(busy)} onClick={()=>void saveRecording()}>
+      {busy==="recording"?"Saving recording…":"Save recording privately for review"}</button>
+    </div>}
    </article>
   })}
   </div>
-  {library&&!library.can_generate&&<p className="muted">AI voice provider is unavailable or your role cannot generate voices. Existing approved audio remains usable.</p>}
+  {library&&!library.can_generate&&<p className="muted">Paid AI voice generation is currently unavailable or not authorized. Free browser microphone recording remains available.</p>}
  </section>;
 }
