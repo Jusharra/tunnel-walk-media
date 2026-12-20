@@ -42,3 +42,9 @@ Publishing Studio uses the current approved MP4 and release QA. Owners and edito
 Select optional Instagram, Threads or YouTube drafts after preparing the package. Download the text before leaving. Post manually after verifying website playback. When sharing from Instagram to Threads, check for a successful share before publishing a second post.
 
 This repository and its history are public. Keep drafts, private references and access-controlled collectibles out of Git and the public folder.
+
+## Channel setup and programming
+
+The owner opens Channels on the production domain and registers each listed callback with the corresponding developer app. Configure YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, INSTAGRAM_CLIENT_ID, INSTAGRAM_CLIENT_SECRET, THREADS_CLIENT_ID and THREADS_CLIENT_SECRET in Edge Function Secrets only. The social-connect function authenticates the owner, requires the production origin in browser CORS and stores returned credentials in Supabase Vault. Authorization saved means a grant was stored, not that it remains valid. Reconnect after expiry. Token refresh and automated posting are not enabled.
+
+Network Studio controls public programming. Create a sport, series, league and team, then create profiles in Character Design. Use Network Studio to save an episode and attach cast before story review. The public site features the latest website release unless pinned. Use permanent, public HTTPS posters with the action on the right. Do not paste private reference URLs.

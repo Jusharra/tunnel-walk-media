@@ -1,0 +1,18 @@
+.network-editor .production-grid{margin-top:22px}
+.network-editor .pipeline-buttons{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.network-editor form,.character-studio details form{display:grid;gap:15px;margin-top:18px}
+.network-editor form label,.character-studio details form label{display:grid;gap:6px;font-size:14px;font-weight:600}
+.network-editor label small,.network-editor .production-panel p{font-weight:400;line-height:1.55;color:#b3c3c3}
+.network-editor .production-panel p{margin:12px 0}
+.network-editor fieldset{border:1px solid #ffffff25;border-radius:8px;display:grid;gap:10px}
+.network-editor .net-check{display:flex;align-items:center}
+.network-editor .net-check input{width:18px;height:18px;accent-color:#d9ed9a}
+.network-editor .production-panel,.character-studio details form>*{min-width:0}
+.network-editor input:not([type=checkbox]),.network-editor textarea,.network-editor select,.character-studio details form input,.character-studio details form textarea,.character-studio details form select{min-width:0;width:100%;border:1px solid #405159;border-radius:6px;background:#10181e;color:#f6f4eb;padding:12px;font:400 15px/1.5 "DM Sans",sans-serif}
+.network-editor aside{align-self:start}
+.network-editor aside p{padding:10px 0;border-bottom:1px solid #ffffff17}
+.network-editor a,.pipeline-workspace a:not(.secondary){color:#e2fda7}
+.network-editor button.primary{justify-content:center}
+.public-app .cast-intro h1.network-headline{font-size:clamp(44px,6vw,108px);max-width:11ch;overflow-wrap:anywhere;text-transform:uppercase}
+.public-app .cast-intro p,.public-app .feature-art-inner span,.public-app .feature-label h2{overflow-wrap:anywhere}
+@media(max-width:900px){.public-app .cast-intro h1.network-headline{font-size:12vw}}

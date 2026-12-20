@@ -1,3 +1,5 @@
+import Network from "./Network";
+import Channels from "./Channels";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PublicSite from "./PublicSite";
 import ProductionStudio from "./ProductionStudio";
@@ -16,16 +18,18 @@ import {
 import { configured, getEpisodes, reviewEpisode, supabase } from "./lib/supabase";
 import type { Episode, ReviewDecision, ReviewKind } from "./lib/supabase";
 
-type View = "overview" | "episodes" | "characters" | "assets" | "publishing" | "automation" | "finances";
+type View = "network" | "channels" | "overview" | "episodes" | "characters" | "assets" | "publishing" | "automation" | "finances";
 const titles: Record<View,string> = {
-  overview:"Overview",episodes:"Episode Studio",characters:"Character Design",assets:"Assets & Animation",publishing:"Publishing Center",
+  network:"Network Studio",channels:"Channels",overview:"Overview",episodes:"Episode Studio",characters:"Character Design",assets:"Assets & Animation",publishing:"Publishing Center",
   automation:"Production Engine",finances:"Revenue & Costs",
 };
 const sidebar = [
   { id:"overview" as View, label:"Overview", icon:LayoutDashboard },
+  { id:"network" as View,label:"Network Studio",icon:GitBranch },
   { id:"episodes" as View, label:"Episode Studio", icon:Clapperboard },
   { id:"characters" as View, label:"Character Design", icon:Users },
   { id:"assets" as View, label:"Assets & Animation", icon:Film },
+  { id:"channels" as View,label:"Channels",icon:RadioTower },
   { id:"publishing" as View, label:"Publishing Center", icon:RadioTower },
   { id:"automation" as View, label:"Production Engine", icon:Zap },
   { id:"finances" as View, label:"Revenue & Costs", icon:CircleDollarSign },
@@ -52,15 +56,15 @@ function Shell({children,view,onView,onLogout,role,email,loading,episodes,userId
     <aside className={`sidebar ${open?"sidebar-open":""}`}>
       <div className="brand"><div className="brand-icon"><span>T</span></div><div><strong>TUNNEL WALK</strong><small>MEDIA / STUDIOS</small></div></div>
       <div className="side-label">WORKSPACE</div>
-      <nav aria-label="Main navigation">{sidebar.map(item=><button key={item.id} data-tour={"nav-"+item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
+      <nav aria-label="Main navigation">{sidebar.filter(item=>item.id==="network"?["owner","editor"].includes(role):item.id!=="channels"||role==="owner").map(item=><button key={item.id} data-tour={"nav-"+item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
       <div className="sidebar-bottom">
-        <div className="network-card"><div className="network-orb"/><div><strong>NETWORK STATUS</strong><span><i className="live-dot"/>Foundation online</span><p>AI generation and social distribution are not yet connected.</p></div></div>
+        <div className="network-card"><div className="network-orb"/><div><strong>NETWORK STATUS</strong><span><i className="live-dot"/>Foundation online</span><p>Website first. Paid generation and social posts require manual action.</p></div></div>
         <div className="user-row"><div className="avatar">{email.slice(0,1).toUpperCase()}</div><div className="user-text"><strong>{email}</strong><span>{role} access</span></div><button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onLogout}><LogOut size={17}/></button></div>
       </div>
     </aside>
     {open && <div className="scrim" onClick={()=>setOpen(false)}/>}
     <div className="app-body">
-      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions"><ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/><span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
+      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions">{view!=="network"&&view!=="channels"&&<ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/>}<span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
       <main aria-busy={loading}>{children}</main>
     </div>
   </div>;
@@ -97,8 +101,8 @@ function ReviewDialog({episode,close,submitted}:{
    <div className="modal-top"><span className="eyebrow">EDITORIAL / {stage.kind.toUpperCase()}</span><button aria-label="Close" className="icon-btn" onClick={close}><X size={20}/></button></div>
    <h2 id="review-title">{episode.title}</h2><p className="muted">{episode.logline||"No logline available."}</p>
    <div className="modal-info"><span>Episode {String(episode.episode_number).padStart(2,"0")}</span><span>Version {episode.content_version}</span><span>{stageNames[episode.stage]}</span></div>
-   {stage.kind==="production"&&<div className="notice"><Activity size={17}/> Production workers are not yet active. This approval records authorization but will not generate media.</div>}
-   {stage.kind==="release"&&<div className="notice"><Activity size={17}/> Social publishing is not yet connected. This approval will not publish automatically.</div>}
+   {stage.kind==="production"&&<div className="notice"><Activity size={17}/> After approval, queue and run jobs manually in Production Engine.</div>}
+   {stage.kind==="release"&&<div className="notice"><Activity size={17}/> After approval, confirm the website premiere in Publishing Center.</div>}
    <label htmlFor="review-notes" className="field-label">REVIEW NOTES (OPTIONAL)</label><textarea id="review-notes" value={note} onChange={e=>setNote(e.target.value)} maxLength={2000} placeholder="What should we change or keep?"/>
    {error&&<div className="error-box" role="alert">{error}</div>}
    <div className="modal-actions"><button className="secondary danger" disabled={busy!==null} onClick={()=>action("rejected")}><XCircle size={16}/> Reject</button><button className="secondary" disabled={busy!==null} onClick={()=>action("revision_requested")}>Request changes</button><button className="primary" disabled={busy!==null} onClick={()=>action("approved")}><Check size={16}/>{busy?"Saving…":"Approve"}</button></div>
@@ -110,7 +114,7 @@ function EpisodeCard({episode,onReview}: {episode:Episode;onReview:(episode:Epis
  const isReady=Boolean(review);
  return <article className="episode-card">
    <div className="episode-art"><div className="art-glow"/><Film size={32}/><span className="art-number">EP {String(episode.episode_number).padStart(2,"0")}</span></div>
-   <div className="episode-content"><div className="episode-header"><span className="eyebrow">THE LATE BLOOM · SEASON 01</span><span className={`badge ${isReady?"badge-warning":"badge-muted"}`}>{isReady&&<span className="badge-dot"/>}{stageNames[episode.stage]??episode.stage}</span></div>
+   <div className="episode-content"><div className="episode-header"><span className="eyebrow">TUNNEL WALK ORIGINALS</span><span className={`badge ${isReady?"badge-warning":"badge-muted"}`}>{isReady&&<span className="badge-dot"/>}{stageNames[episode.stage]??episode.stage}</span></div>
    <h3>{episode.title}</h3><p className="episode-logline">{episode.logline||"No synopsis provided."}</p><div className="episode-bottom"><span><Clock3 size={14}/>Updated {dateString(episode.updated_at)}</span>{review?<button className="review-btn" onClick={()=>onReview(episode)}>{review.label}<ArrowRight size={16}/></button>:<span className="locked-action">No action required</span>}</div>
    </div>
  </article>;
@@ -127,7 +131,7 @@ function ComingSoon({view}:{view:View}) {
 }
 
 function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
- const [view,setView]=useState<View>("overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
+ const [view,setView]=useState<View>(location.pathname.startsWith("/admin/connect/")?"channels":"overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
  const [role,setRole]=useState("member"),[loading,setLoading]=useState(true),[err,setErr]=useState("");
  const [reviewing,setReviewing]=useState<Episode|null>(null);
  const refresh=useCallback(async()=>{setLoading(true);setErr("");
@@ -142,21 +146,21 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
  return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
    {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
-   view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
+   view==="network"?<Network owner={role==="owner"}/>:view==="channels"?role==="owner"?<Channels/>:<p>Checking owner access…</p>:view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
    <div className="content-container">
      <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / PRODUCTION SYSTEM</p><h1>{view==="overview"?"Your network, at a glance.":"The Episode Studio."}</h1><p className="subtitle">{view==="overview"?"Everything that needs your attention, in one place.":"Review stories, manage approvals, and keep the universe consistent."}</p></div><button className="secondary refresh" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> Refresh</button></div>
      {view==="overview"&&<><div className="metric-grid">
-       <div className="metric-card"><span className="metric-label">TOTAL EPISODES<Film size={17}/></span><strong>{loading?"—":episodes.length}</strong><small>Bay City Ironhawks</small></div>
+       <div className="metric-card"><span className="metric-label">TOTAL EPISODES<Film size={17}/></span><strong>{loading?"—":episodes.length}</strong><small>All series</small></div>
        <div className="metric-card metric-attention"><span className="metric-label">NEEDS REVIEW<Clock3 size={17}/></span><strong>{loading?"—":awaiting.length}</strong><small>Editorial decisions pending</small></div>
        <div className="metric-card"><span className="metric-label">RELEASED / SCHEDULED<CheckCircle2 size={17}/></span><strong>{loading?"—":scheduled}</strong><small>Across the current catalog</small></div>
-       <div className="metric-card"><span className="metric-label">LIVE AUTOMATIONS<Zap size={17}/></span><strong>0</strong><small>Production pipeline not enabled</small></div>
+       <div className="metric-card"><span className="metric-label">LIVE AUTOMATIONS<Zap size={17}/></span><strong>0</strong><small>Production jobs run manually</small></div>
      </div><div className="section-split"><div><span className="eyebrow">YOUR REVIEW QUEUE</span><h2>Decisions waiting for you <span className="count-pill">{awaiting.length}</span></h2></div><button className="text-link" onClick={()=>setView("episodes")}>View all episodes <ArrowRight size={17}/></button></div></>}
-     {view==="episodes"&&<div className="section-split"><div><span className="eyebrow">THE LATE BLOOM · SEASON 01</span><h2>Episode catalog <span className="count-pill">{episodes.length}</span></h2></div></div>}
+     {view==="episodes"&&<div className="section-split"><div><span className="eyebrow">TUNNEL WALK ORIGINALS</span><h2>Episode catalog <span className="count-pill">{episodes.length}</span></h2></div></div>}
      <div className="episode-list">{loading?<div className="loading-state"><RefreshCw size={20} className="spin"/> Loading episodes…</div>:
         (view==="overview"?awaiting:episodes).length ? (view==="overview"?awaiting:episodes).map(ep=><EpisodeCard key={ep.id} episode={ep} onReview={setReviewing}/>) :
         <div className="empty-state"><CheckCircle2 size={28}/><h3>{view==="overview"?"Your queue is clear.":"No episodes found."}</h3><p>{view==="overview"?"There are no editorial decisions awaiting review.":"Import or create an episode to begin."}</p></div>}
      </div>
-     {view==="overview"&&<div className="bottom-grid"><div className="info-card"><div className="info-icon"><Sparkles size={19}/></div><h3>One creative universe. Infinite possibilities.</h3><p>The Late Bloom is imported from Airtable and safely held in private draft/review states.</p><button className="text-link" onClick={()=>setView("episodes")}>Explore catalog <ArrowRight size={16}/></button></div>
+     {view==="overview"&&<div className="bottom-grid"><div className="info-card"><div className="info-icon"><Sparkles size={19}/></div><h3>One creative universe. Infinite possibilities.</h3><p>Manage series and episode drafts in Network Studio. Only approved website releases reach the public catalog.</p><button className="text-link" onClick={()=>setView("episodes")}>Explore catalog <ArrowRight size={16}/></button></div>
        <div className="info-card"><div className="info-icon"><GitBranch size={19}/></div><h3>Your foundation is connected.</h3><p>GitHub holds versioned migrations, Supabase holds production data, and approvals require authorization.</p><span className="small-tag"><span className="live-dot"/> Security baseline active</span></div></div>}
    </div>}
    {reviewing&&<ReviewDialog episode={reviewing} close={()=>setReviewing(null)} submitted={refresh}/>}

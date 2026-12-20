@@ -151,7 +151,7 @@ export default function CharacterDesignStudio(){
   if(!selected)return;
   void submit("queue_image",async()=>{
    await api("POST",{action:"queue_image",design_id:selected.id});
-   setNotice("Paid Sunburst character image job queued. Select Run to initiate a billable API request.");
+   setNotice("Image queued. Use Generate image in the preview to confirm the estimated cost.");
   });
  }
  function runImage(){
@@ -164,7 +164,7 @@ export default function CharacterDesignStudio(){
  return <div className="content-container character-studio">
   <div className="page-top"><div>
    <p className="eyebrow">TUNNEL WALK / VISUAL CANON</p><h1>Character Design Studio.</h1>
-   <p className="subtitle">Versioned character profiles, image briefs, private references, editorial review, and controlled Sunburst generation.</p>
+   <p className="subtitle">Choose or create a character, write a free design brief, then queue and confirm a private image. Review it before approval.</p>
   </div><button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh studio</button></div>
   <div className="production-banner">
    <strong>VISUAL CANON CONTROL</strong>
@@ -229,9 +229,9 @@ export default function CharacterDesignStudio(){
     <label htmlFor="character-direction" className="field-label">ADDITIONAL ART DIRECTION</label>
     <textarea id="character-direction" value={direction} onChange={e=>setDirection(e.target.value)}
      maxLength={1200} rows={5} placeholder="Camera angles, athletic expressions, non-canonical styling notes, or lighting preferences."/>
-    <button className="primary character-action" disabled={Boolean(busy)||!character||!settings?.can_produce}
+    <button className="primary character-action" disabled={Boolean(busy)||!character||isDirty||!settings?.can_produce}
      onClick={createBrief}>Create character design brief · Free</button>
-    <p className="production-tip">Image generation is never triggered by creating a brief. Only an explicit Run action can call the paid image API.</p>
+    <p className="production-tip">Image generation is never triggered by creating a brief. Only confirming Generate image starts the paid request.</p>
     <p className="eyebrow">03 / DESIGN VERSIONS</p>
     <div className="character-design-list">
      {drafts.length===0?<p className="muted">No design versions yet. Create a free brief above.</p>:
@@ -276,7 +276,7 @@ export default function CharacterDesignStudio(){
       <strong>Sunburst job: {generatedJob?.state??"queued"}</strong>
       {generatedJob?.error_details&&<p>{generatedJob.error_details}</p>}
       {generatedJob?.state==="queued"&&<button className="primary character-action"
-       disabled={!!busy||!funded||stale||!settings?.can_authorize||!settings.image_ready} onClick={runImage}>Generate image · estimated ${cost.toFixed(2)}</button>}
+       disabled={!!busy||!funded||isDirty||stale||!settings?.can_authorize||!settings.image_ready} onClick={runImage}>Generate image · estimated ${cost.toFixed(2)}</button>}
       <p>Running incurs an image API charge. The application's $0.40 estimate is not a provider billing guarantee.</p>
      </div>}
      {selected.status==="review"&&asset?.signed_url&&<div className="character-review">
@@ -326,4 +326,3 @@ export default function CharacterDesignStudio(){
   </section>
  </div>;
 }
-

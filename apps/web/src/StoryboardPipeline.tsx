@@ -42,8 +42,8 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
  const [sheetLayout,setSheetLayout]=useState<"columns3"|"columns2">("columns3");
  useEffect(()=>{
   if(!episodeId&&episodes.length){
-   const pilot=episodes.find(e=>e.title==="The Tryout");
-   setEpisodeId(pilot?.id??episodes[0].id);
+   const active=episodes.find(e=>e.stage==="producing");
+   setEpisodeId(active?.id??episodes[0].id);
   }
  },[episodes,episodeId]);
  async function refresh(){
@@ -307,7 +307,7 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
      </div>
      <p className="production-tip">Paid image estimate: ${Number(production?.estimate_usd??0.4).toFixed(2)}.
       Monthly application estimate cap: ${Number(production?.monthly_estimated_usd??2).toFixed(2)}.
-      These are accounting estimates, not guaranteed charges. The paid pilot permits at most {production?.pilot_image_jobs??0} panel attempt(s).</p>
+      These are accounting estimates, not guaranteed charges. The shared daily and monthly production budget applies.</p>
     </>}
    </section>
   </div>

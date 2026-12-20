@@ -9,7 +9,7 @@ export const supabase = configured
       auth: {
         autoRefreshToken: true,
         persistSession: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: !window.location.pathname.startsWith("/admin/connect/"),
       },
     })
   : null;

@@ -1,11 +1,19 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
+import {supabase} from "./lib/supabase";
 import type {Episode} from "./lib/supabase";
 
 export function SocialKit({episode,url,live,metadata}:{episode:Episode;url:string;live:boolean;metadata:string}){
  const [instagram,ig]=useState(false),[threads,th]=useState(false),[youtube,yt]=useState(false),[cross,setCross]=useState(false);
  const pilot=episode.id==="b9f1e123-31db-443a-a6a7-e8101bd1aae3";
+ const [name,rename]=useState(pilot?"The Late Bloom":"Tunnel Walk Originals");
+ useEffect(()=>{let active=true;supabase?.rpc("network_studio").then(({data})=>{
+  const group=data?.episodes?.find((e:{id:string})=>e.id===episode.id)?.parent;
+  const series=data?.series?.find((s:{id:string})=>s.id===group)?.name;
+  if(active&&series)rename(group==="29900e1d-1e29-4a78-bad0-6148068228d3"?"The Late Bloom":series);
+ });return()=>{active=false}},[episode.id]);
  const hook=pilot?"Twelve hours on the warehouse floor. One shot at the Ironhawks.":episode.logline?.trim()||episode.title;
- const [caption,setCaption]=useState(hook+"\n\nThe Late Bloom · Episode "+episode.episode_number+" — "+episode.title+"\nWatch on Tunnel Walk Media.\n"+url+"\n\n#TheLateBloom #TunnelWalkMedia #Football");
+ const [editedCaption,setCaption]=useState<string|null>(null);
+ const caption=editedCaption??(hook+"\n\n"+name+" · Episode "+episode.episode_number+" — "+episode.title+"\nWatch on Tunnel Walk Media.\n"+url+"\n\n#TunnelWalkMedia");
  const [post,setPost]=useState(hook.slice(0,235)+"\n\n"+(pilot?"Would you give a 29-year-old rookie a shot?":"What stood out to you in "+episode.title.slice(0,80)+"?")+"\n"+url);
  const [editedVideo,setVideo]=useState<string|null>(null);
  const video=editedVideo??metadata+"\n\nWatch on Tunnel Walk Media: "+url;

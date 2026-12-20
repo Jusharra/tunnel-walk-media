@@ -31,8 +31,7 @@ export default function MediaStudio({episodes}:{episodes:Episode[]}){
    catch(e){setError(e instanceof Error?e.message:"Media service failed");}
  }
  useEffect(()=>{void refresh()},[]);
- const pilot=episodes.find(e=>e.title==="The Tryout");
- const allowed=type==="voiceover"&&Boolean(status?.voice_ready)&&episode===pilot?.id&&pilot?.stage==="producing";
+ const allowed=false;
  async function queue(){
    setBusy("queue");setError("");setMessage("");
    try{const data=await call("POST",{action:"queue",episode_id:episode,kind:type,mode,narration});

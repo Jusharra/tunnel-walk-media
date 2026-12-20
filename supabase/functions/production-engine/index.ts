@@ -53,6 +53,7 @@ async function buildPrompt(episodeId: string, type: Kind) {
     .select("id,title,episode_number,stage,content_version,logline,beats,script,video_prompt,panel_prompts,continuity_notes,arc_id,universe_id")
     .eq("id", episodeId).single();
   if (error || !ep) throw Error("Episode not found");
+  const {data:series}=await admin.from("universes").select("title,synopsis,sports(name)").eq("id",ep.universe_id).single();
   const { data: links } = await admin.from("episode_entities").select("entity_id").eq("episode_id",episodeId);
   const ids = (links??[]).map(x => x.entity_id);
   const { data: entities } = ids.length
@@ -63,7 +64,7 @@ async function buildPrompt(episodeId: string, type: Kind) {
     ? await admin.from("story_arcs").select("title,summary,direction,season").eq("id",ep.arc_id).maybeSingle()
     : { data: null };
   const instructions: Record<Kind,string> = {
-    script_draft: "Produce a COMPLETE 45-55 second original vertical 9:16 episode script. Start IMMEDIATELY with HOOK (0:00-0:04), then SCENE 1 through SCENE 5 (or SCENE 4 if needed), with nonoverlapping timestamps ending at 0:50 approximately. Each scene must include one concise visual/camera action, optional SFX, and no more than two short dialogue lines. Scenes must show off-field stakes, tryout setback, dramatic scrimmage payoff, and a final unresolved cliffhanger. Place continuity flags AFTER the whole script, at most 3 brief points. DO NOT include long preambles or continuity audits before the scenes. End with the exact separate line END_OF_SCRIPT. Prioritize a full beginning-to-end story over commentary. All dialogue fictional.",
+    script_draft: "Produce a COMPLETE 45-55 second original vertical 9:16 episode script. Start IMMEDIATELY with HOOK (0:00-0:04), then SCENE 1 through SCENE 5 (or SCENE 4 if needed), with nonoverlapping timestamps ending at 0:50 approximately. Each scene must include one concise visual/camera action, optional SFX, and no more than two short dialogue lines. Scenes must show off-field stakes, a setback appropriate to this episode, a sport-specific payoff, and a final unresolved cliffhanger. Place continuity flags AFTER the whole script, at most 3 brief points. DO NOT include long preambles or continuity audits before the scenes. End with the exact separate line END_OF_SCRIPT. Prioritize a full beginning-to-end story over commentary. All dialogue fictional.",
     storyboard_draft: "Produce a shot-by-shot webtoon storyboard: six vertical 9:16 panels. For each panel include framing, recurring-character look, action, lighting, caption/dialogue, and a continuity checklist. This is text direction, not generated images.",
     video_prompt: "Write a production-ready original 15-20 second vertical 9:16 animated-video shot list with timestamped cuts, precise camera moves, lighting, character/jersey continuity, ambient audio, and negative constraints. Do not claim video was rendered.",
     continuity_review: "Audit this episode against the provided world bible and story arc. Identify character, jersey, timeline, locations, plot repetition, and visual continuity risks. Return findings with severity and recommended corrections; never fabricate a passing score.",
@@ -78,7 +79,7 @@ async function buildPrompt(episodeId: string, type: Kind) {
     "Task: "+type,
     instructions[type],
     "Rules: never reproduce league footage, real likenesses, copyrighted logos or news copy. All characters and organizations are fictional; use original assets. No publication without explicit release approval.",
-    "Universe: Bay City Ironhawks | original fiction.",
+    "Original fictional series: "+JSON.stringify(series??{})+"",
     "Episode: "+clip(ep.title,180)+" #"+ep.episode_number+" | draft v"+ep.content_version,
     "Logline: "+clip(ep.logline,3000),
     "Story beats: "+clip(ep.beats,5000),
@@ -254,7 +255,7 @@ Deno.serve(async(req:Request)=>{
       const mode=input.mode==="anthropic_text"?"anthropic_text":"prompt_preview";
       if(!/^[0-9a-f]{8}-[0-9a-f-]{27,36}$/i.test(episodeId)||!kinds.includes(kind)) return reply(req,{error:"Invalid episode or job type"},400);
       if(mode==="anthropic_text"&&(!ready||cfg.ai_enabled!==true)) return reply(req,{error:"Paid AI is disabled or provider credentials/model are missing"},409);
-      if(mode==="anthropic_text"&&cfg.pilot_mode===true&& (kind!=="script_draft"||episodeId!==cfg.pilot_episode_id)) return reply(req,{error:"Paid pilot is limited to The Tryout script draft"},409);
+      if(mode==="anthropic_text"&&kind!=="script_draft")return reply(req,{error:"Paid mode is for scripts only"},409);
       const {data:episode,error:epError}=await admin.from("episodes")
         .select("id,content_version,stage").eq("id",episodeId).single();
       if(epError||!episode)return reply(req,{error:"Episode not found"},404);
@@ -286,7 +287,7 @@ Deno.serve(async(req:Request)=>{
       const {data:job,error:jobError}=await admin.from("production_jobs").select("*").eq("id",id).single();
       if(jobError||!job)return reply(req,{error:"Job not found"},404);
       if(job.state!=="queued")return reply(req,{error:"Job is not queued"},409);
-      if(job.run_mode==="anthropic_text"&&cfg.pilot_mode===true&&(job.job_type!=="script_draft"||job.episode_id!==cfg.pilot_episode_id))return reply(req,{error:"Paid pilot limits apply"},409);
+      if(job.run_mode==="anthropic_text"&&job.job_type!=="script_draft")return reply(req,{error:"Paid mode is for scripts only"},409);
       const {data:episode}=await admin.from("episodes").select("content_version").eq("id",job.episode_id).single();
       if(!episode||episode.content_version!==job.input_version)
         return reply(req,{error:"The episode has changed; create a fresh job"},409);
