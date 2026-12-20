@@ -49,7 +49,7 @@ function promptFor(e:Record<string,unknown>,type:string,direction:string){
  };
  return [
   "TUNNEL WALK MEDIA / CANONICAL CHARACTER DESIGN BRIEF",
-  "Original fiction, Bay City Ironhawks universe. No real athlete likeness, real-league insignia, brand marks or existing anime character copies.",
+  "Original fiction, "+txt(e.series,160)+" universe. No real athlete likeness, real-league insignia, brand marks or existing anime character copies.",
   "Visual direction: premium hand-drawn 2D sports anime + manhwa, expressive faces, cinematic but suitable for a reusable animation character reference. Crisp line work, deliberate shapes and consistent colors.",
   "CHARACTER: "+txt(e.name,130),
   "ROLE: "+txt(e.role,300),
@@ -89,9 +89,9 @@ Deno.serve(async(req:Request)=>{
   const ready=Boolean(imageKey&&imageModel&&cfg.ai_enabled===true&&cfg.image_enabled===true);
   if(req.method==="GET"){
    const [cr,dr,jr]=await Promise.all([
-    db.from("world_entities").select("id,universe_id,name,role,kind,look_notes,prompt_snippet,reference_sheet,canonical_version,metadata").eq("kind","character").order("name").limit(150),
-    db.from("character_designs").select("id,entity_id,design_version,design_type,source,source_canon_version,status,prompt_text,direction_notes,asset_id,generation_job_id,review_note,reviewed_at,created_at").order("created_at",{ascending:false}).limit(150),
-    db.from("production_jobs").select("id,state,job_type,error_details,result,created_at").eq("job_type","character_sheet").order("created_at",{ascending:false}).limit(30)
+    db.from("world_entities").select("id,universe_id,name,role,kind,look_notes,prompt_snippet,reference_sheet,canonical_version,metadata").eq("kind","character").order("name").limit(1000),
+    db.from("character_designs").select("id,entity_id,design_version,design_type,source,source_canon_version,status,prompt_text,direction_notes,asset_id,generation_job_id,review_note,reviewed_at,created_at").order("created_at",{ascending:false}).limit(1000),
+    db.from("production_jobs").select("id,state,job_type,error_details,result,created_at").eq("job_type","character_sheet").order("created_at",{ascending:false}).limit(1000)
    ]);
    if(cr.error||dr.error||jr.error)throw Error("Unable to load character studio records");
    const assetIds=(dr.data??[]).map(x=>x.asset_id).filter(Boolean);
@@ -103,7 +103,7 @@ Deno.serve(async(req:Request)=>{
    }));
    return reply(req,{characters:cr.data,designs:dr.data,assets:signed,jobs:jr.data,
     production:{can_edit:canEdit,can_produce:canProduce,can_authorize:user.role==="owner",
-     image_ready:ready,image_model:imageModel||null,pilot_max_character_jobs:cfg.pilot_max_character_jobs??0,
+     image_ready:ready,image_model:imageModel||null,
      image_estimate_usd:cfg.image_estimate_usd??0.4,daily_estimated_usd:cfg.daily_estimated_usd,
      monthly_estimated_usd:cfg.monthly_estimated_usd}});
   }
@@ -125,6 +125,8 @@ Deno.serve(async(req:Request)=>{
   if(action==="create_brief"){
    if(!canProduce)return reply(req,{error:"Production role required"},403);
    const e=await character(String(input.entity_id??""));
+   const {data:series}=await db.from("universes").select("title").eq("id",e.universe_id).single();
+   if(!series)throw Error("Series not found");
    const type=String(input.design_type??"model_sheet");
    if(!["model_sheet","portrait","expressions","wardrobe"].includes(type))return reply(req,{error:"Invalid design type"},400);
    const direction=txt(input.direction_notes,1200);
@@ -132,7 +134,7 @@ Deno.serve(async(req:Request)=>{
    const version=(last?.[0]?.design_version??0)+1;
    const {data,error}=await db.from("character_designs").insert({
     entity_id:e.id,design_version:version,design_type:type,source:"upload",status:"draft",
-    prompt_text:promptFor(e,type,direction),direction_notes:direction,created_by:user.id,
+    prompt_text:promptFor({...e,series:series.title},type,direction),direction_notes:direction,created_by:user.id,
     source_canon_version:e.canonical_version
    }).select("id,entity_id,design_version,status,prompt_text").single();
    if(error)return reply(req,{error:"Unable to create design brief; refresh and retry (another version may have been created)."},409);
@@ -185,40 +187,16 @@ Deno.serve(async(req:Request)=>{
    if(error)return reply(req,{error:error.message},409);
    return reply(req,{review:data});
   }
-  if(action==="authorize_character_pilot"){
-   if(user.role!=="owner")return reply(req,{error:"Owner role required to approve additional estimated AI spending"},403);
-   if(input.confirm_extra_estimated_usd!==0.4)return reply(req,{error:"Explicit $0.40 estimated authorization required"},400);
-   if(!ready||cfg.pilot_mode!==true||Number(cfg.pilot_max_character_jobs??0)!==0||
-      Number(cfg.daily_estimated_usd)!==1.5||Number(cfg.monthly_estimated_usd)!==2)
-    return reply(req,{error:"Pilot budget or provider configuration changed. No authorization recorded."},409);
-   const {data:existing}=await db.from("production_jobs").select("id").eq("job_type","character_sheet").eq("run_mode","openai_media")
-     .in("state",["running","needs_review","completed","waiting_external","failed"]).limit(1);
-   if(existing?.length)return reply(req,{error:"Character image pilot has already been used"},409);
-   const {error}=await db.from("app_settings").update({
-     value:{...cfg,pilot_max_character_jobs:1,daily_estimated_usd:1.9}
-   }).eq("key","production_engine");
-   if(error)throw Error("Could not update budget authorization");
-   await db.from("workflow_events").insert({event_type:"character_image_pilot_authorized",
-    detail:{actor:user.id,estimated_additional_usd:0.4,daily_estimated_usd:1.9,monthly_estimated_usd:2,source:"owner_explicit_click"}});
-   return reply(req,{authorized:true,estimated_extra_usd:0.4,daily_estimated_usd:1.9});
-  }
   if(action==="queue_image"){
-   if(!canProduce)return reply(req,{error:"Production role required"},403);
-   if(!ready||Number(cfg.pilot_max_character_jobs??0)<1)return reply(req,{error:"Owner must authorize the one-time paid character pilot first"},409);
+   if(user.role!=="owner"||!ready)return reply(req,{error:"Owner and configured image provider required"},403);
    const d=await design(String(input.design_id??""));const e=await character(d.entity_id);
    if(d.status!=="draft"||d.asset_id||d.generation_job_id)return reply(req,{error:"Design already has an image or pending generation"},409);
    if(e.canonical_version!==d.source_canon_version)return reply(req,{error:"Canon changed since brief creation"},409);
-   const pilot=String(cfg.pilot_episode_id??"");
-   const {data:link}=await db.from("episode_entities").select("entity_id").eq("episode_id",pilot).eq("entity_id",e.id).maybeSingle();
-   const {data:ep}=await db.from("episodes").select("id,stage,content_version").eq("id",pilot).single();
-   if(!link||ep?.stage!=="producing")return reply(req,{error:"Character must be linked to the approved Tryout pilot episode"},409);
-   const {data:prior}=await db.from("production_jobs").select("id").eq("job_type","character_sheet").eq("run_mode","openai_media").neq("state","canceled").limit(1);
-   if(prior?.length)return reply(req,{error:"Only one character Sunburst pilot job is permitted"},409);
    const estimate=Number(cfg.image_estimate_usd??0.4);
-   const {data:job,error}=await db.from("production_jobs").insert({episode_id:pilot,job_type:"character_sheet",
+   const {data:job,error}=await db.from("production_jobs").insert({episode_id:null,job_type:"character_sheet",
      state:"queued",run_mode:"openai_media",provider:"openai",model_id:imageModel,
-     input_version:ep.content_version,input_snapshot:{design_id:d.id,entity_id:e.id,canonical_version:e.canonical_version},
-     prompt_text:d.prompt_text,idempotency_key:crypto.randomUUID(),requested_by:user.id,
+     input_version:e.canonical_version,input_snapshot:{design_id:d.id,entity_id:e.id,canonical_version:e.canonical_version},
+     prompt_text:d.prompt_text,idempotency_key:"character-"+d.id,requested_by:user.id,
      max_attempts:1,estimated_cost_usd:estimate,budget_usd:estimate}).select("id,state").single();
    if(error)throw Error("Could not queue character render");
    const {error:de}=await db.from("character_designs").update({generation_job_id:job.id,source:"sunburst",
@@ -236,10 +214,10 @@ Deno.serve(async(req:Request)=>{
     return reply(req,{error:"Character image job is not queued"},409);
    const d=await design(String(job.input_snapshot?.design_id??""));
    const e=await character(d.entity_id);
-   const {data:ep}=await db.from("episodes").select("stage,content_version").eq("id",job.episode_id).single();
-   if(d.generation_job_id!==job.id||d.asset_id||d.status!=="draft"||e.canonical_version!==d.source_canon_version
-       ||ep?.stage!=="producing"||ep.content_version!==job.input_version)
-    return reply(req,{error:"Source design or approved episode version changed. Cannot incur image API charge."},409);
+   if(user.role!=="owner"||job.requested_by!==user.id||input.confirm_charge!==true||
+      input.estimate!==Number(job.estimated_cost_usd))return reply(req,{error:"The owner who queued this job must confirm its estimate"},403);
+   if(d.generation_job_id!==job.id||d.asset_id||d.status!=="draft"||e.canonical_version!==d.source_canon_version)
+    return reply(req,{error:"Design changed. Create a fresh brief."},409);
    if(!ready)return reply(req,{error:"Image generation provider disabled"},409);
    const {data:claimed,error:claimErr}=await db.rpc("claim_ai_production_job",{p_job_id:job.id});
    if(claimErr)return reply(req,{error:claimErr.message},409);

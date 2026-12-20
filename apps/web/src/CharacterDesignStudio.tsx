@@ -1,7 +1,14 @@
 import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 
-type Character={
+type Workspace={id?:string;day:number;month:number;today:number;used:number;series:{id:string;title:string}[]};
+async function workspace(task="read",payload:object={}):Promise<Workspace>{
+ if(!supabase)throw Error("Supabase unavailable");
+ const {data,error}=await supabase.rpc("character_workspace",{task,payload});
+ if(error)throw Error(error.message);
+ return data;
+}
+type Character={universe_id:string;
  id:string;name:string;role:string|null;kind:string;look_notes:string|null;
  prompt_snippet:string|null;reference_sheet:string|null;canonical_version:number;
  metadata:Record<string,unknown>;
@@ -15,7 +22,7 @@ type Asset={id:string;signed_url:string|null;status:string;asset_version:number}
 type Job={id:string;state:string;error_details:string|null;result:Record<string,unknown>|null};
 type Settings={
  can_edit:boolean;can_produce:boolean;can_authorize:boolean;image_ready:boolean;
- image_model:string|null;pilot_max_character_jobs:number;image_estimate_usd:number;
+ image_model:string|null;image_estimate_usd:number;
  daily_estimated_usd:number;monthly_estimated_usd:number;
 };
 type ResponseData={characters?:Character[];designs?:Design[];assets?:Asset[];jobs?:Job[];
@@ -63,9 +70,12 @@ export default function CharacterDesignStudio(){
  const [busy,setBusy]=useState("");
  const [error,setError]=useState("");
  const [notice,setNotice]=useState("");
+ const [ws,setWs]=useState<Workspace|null>(null);
+ const cost=Number(settings?.image_estimate_usd??.4);
+ const funded=!!ws&&ws.day-ws.today+.00001>=cost&&ws.month-ws.used+.00001>=cost;
  async function refresh(){
   try{
-   const data=await api("GET");
+   const data=await api("GET");setWs(await workspace());
    setCharacters(data.characters??[]);setDesigns(data.designs??[]);
    setAssets(data.assets??[]);setJobs(data.jobs??[]);
    setSettings(data.production??null);
@@ -90,7 +100,7 @@ export default function CharacterDesignStudio(){
  async function submit(label:string,fn:()=>Promise<void>){
   setBusy(label);setError("");setNotice("");
   try{await fn();await refresh()}
-  catch(e){setError(e instanceof Error?e.message:String(e))}
+  catch(e){setError(e instanceof Error?e.message:String(e));await refresh()}
   finally{setBusy("")}
  }
  function chooseCharacter(id:string){
@@ -137,12 +147,6 @@ export default function CharacterDesignStudio(){
     "Draft rejected; the previous approved reference was preserved.");
   });
  }
- function authorize(){
-  void submit("authorize_character_pilot",async()=>{
-   await api("POST",{action:"authorize_character_pilot",confirm_extra_estimated_usd:0.4});
-   setNotice("One Sunburst character pilot authorized at an estimated $0.40. No image has been generated.");
-  });
- }
  function queueImage(){
   if(!selected)return;
   void submit("queue_image",async()=>{
@@ -151,9 +155,9 @@ export default function CharacterDesignStudio(){
   });
  }
  function runImage(){
-  if(!generatedJob)return;
+  if(!generatedJob||!window.confirm("Generate a private reference for "+character?.name+"? Estimated provider cost $"+cost.toFixed(2)+". Actual charges may differ."))return;
   void submit("run_image",async()=>{
-   await api("POST",{action:"run_image",job_id:generatedJob.id});
+   await api("POST",{action:"run_image",job_id:generatedJob.id,confirm_charge:true,estimate:cost});
    setNotice("Sunburst reference generated. Review its appearance before approving it as canon.");
   });
  }
@@ -170,12 +174,29 @@ export default function CharacterDesignStudio(){
   </div>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
+  {settings?.can_edit&&ws&&<details className="production-panel"><summary style={{cursor:"pointer",fontWeight:800}}>+ Create character</summary>
+   <form onSubmit={ev=>{
+    ev.preventDefault();const form=ev.currentTarget;
+    const payload=Object.fromEntries(new FormData(form));
+    void submit("create",async()=>{
+     const data=await workspace("create",payload);form.reset();chooseCharacter(data.id!);
+     form.closest("details")!.open=false;setNotice("Character saved. Create a design brief below to generate a reference.");
+    });
+   }}>
+    <label className="field-label">SERIES<select name="universe" required>{ws.series.map(u=><option key={u.id} value={u.id}>{u.title}</option>)}</select></label>
+    <label className="field-label">NAME<input required name="name" maxLength={130}/></label>
+    <label className="field-label">ROLE<input name="role" required maxLength={300} placeholder="Position or role in the story"/></label>
+    <label className="field-label">APPEARANCE<textarea required name="look" minLength={8} maxLength={2600} rows={4} placeholder="Age, build, features, colors, uniform and distinctive details"/></label>
+    <label className="field-label">ART DIRECTION<textarea name="prompt" rows={2} maxLength={2200}/></label>
+    <button className="primary" disabled={!!busy}>Save private character</button>
+   </form>
+  </details>}
   <div className="production-grid">
    <section className="production-panel">
     <p className="eyebrow">01 / CHARACTER ROSTER</p>
     <label className="field-label" htmlFor="character-select">CHARACTER</label>
-    <select data-tour="character-selector" id="character-select" value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
-     {characters.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+    <select data-tour="character-selector" id="character-select" disabled={!!busy} value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
+     {characters.map(c=><option key={c.id} value={c.id}>{c.name} · {ws?.series.find(u=>u.id===c.universe_id)?.title}</option>)}
     </select>
     {character?<><h2 className="character-heading">{character.name}</h2>
      <p className="muted">{character.role||"Fictional character"} · Canon v{character.canonical_version}</p>
@@ -237,7 +258,7 @@ export default function CharacterDesignStudio(){
    <div className="character-detail-grid">
     <div><p className="eyebrow">APPROVAL ARTIFACT</p>
      {asset?.signed_url?<img className="character-reference-image" src={asset.signed_url} alt={"Visual reference for "+(character?.name||"character")}/>:
-      <div className="character-image-placeholder">No image attached yet.<br/><small>Upload your artwork or run the authorized Sunburst pilot.</small></div>}
+      <div className="character-image-placeholder">No image attached yet.<br/><small>Upload your artwork or queue an image below.</small></div>}
      {selected.review_note&&<p className="muted">Last editorial note: {selected.review_note}</p>}
     </div>
     <div>
@@ -255,7 +276,7 @@ export default function CharacterDesignStudio(){
       <strong>Sunburst job: {generatedJob?.state??"queued"}</strong>
       {generatedJob?.error_details&&<p>{generatedJob.error_details}</p>}
       {generatedJob?.state==="queued"&&<button className="primary character-action"
-       disabled={Boolean(busy)} onClick={runImage}>Run image generation · Paid request</button>}
+       disabled={!!busy||!funded||stale||!settings?.can_authorize||!settings.image_ready} onClick={runImage}>Generate image · estimated ${cost.toFixed(2)}</button>}
       <p>Running incurs an image API charge. The application's $0.40 estimate is not a provider billing guarantee.</p>
      </div>}
      {selected.status==="review"&&asset?.signed_url&&<div className="character-review">
@@ -279,20 +300,30 @@ export default function CharacterDesignStudio(){
   </section>}
   <section className="production-panel character-pilot">
    <p className="eyebrow">06 / SUNBURST GENERATION CONTROLS</p>
-   <h2>Controlled character image pilot</h2>
-   <p className="muted">The Sunburst integration uses your configured OpenAI image provider to render a single reference sheet. It is optional: manual image uploads and approvals remain free of external generation charges.</p>
-   <p className="muted">Image provider: <strong>{settings?.image_ready?"Configured":"Not configured"}</strong>
-    {" · "}Pilot runs authorized: <strong>{settings?.pilot_max_character_jobs??0}</strong>
-    {" · "}Estimate per image: <strong>${Number(settings?.image_estimate_usd??0.4).toFixed(2)}</strong></p>
-   {settings?.can_authorize&&settings.pilot_max_character_jobs===0&&<>
-    <p className="production-tip">Explicitly authorize one additional estimated $0.40 image run. Daily estimated spending allowance increases from $1.50 to $1.90; monthly allowance remains $2.00. This does not generate anything and does not guarantee actual provider cost.</p>
-    <button className="secondary character-action" disabled={Boolean(busy)||!settings.image_ready}
-     onClick={authorize}>Authorize one Sunburst character pilot · Estimated $0.40</button>
+   <h2>Generate a private reference</h2>
+   <p className="muted">Provider {settings?.image_ready?"configured":"unavailable"} · Estimated ${cost.toFixed(2)} per image. Create a fresh brief for each variation. Review the image before making it official.</p>
+   {settings?.can_authorize&&selected?.status==="draft"&&!selected.generation_job_id&&!selected.asset_id&&
+    <button className="primary character-action" disabled={!!busy||stale||isDirty||!settings.image_ready}
+     onClick={queueImage}>Queue selected brief · no charge</button>}
+   {!settings?.can_authorize&&<p className="muted">Only the owner can queue and run paid images.</p>}
+   {generatedJob?.state==="queued"&&<p className="production-tip">Use Generate image in the preview above to confirm the paid run.</p>}
+   {ws&&<><p className="muted">Shared production estimates · Today ${ws.today.toFixed(2)} of ${ws.day.toFixed(2)} · Month ${ws.used.toFixed(2)} of ${ws.month.toFixed(2)} (UTC)</p>
+    {!funded&&<p className="error-box">Insufficient estimated budget. Wait for the limit to reset or review the shared limits below. Uploading artwork is still free.</p>}
+    {settings?.can_authorize&&<details><summary style={{cursor:"pointer"}}>Manage shared production limits</summary>
+     <form key={ws.day+"-"+ws.month} onSubmit={ev=>{
+      ev.preventDefault();const fields=new FormData(ev.currentTarget);
+      const day=Number(fields.get("day")),month=Number(fields.get("month"));
+      if(window.confirm("Set shared estimates for all production to $"+day+" daily and $"+month+" monthly? This does not run any jobs."))
+       void submit("budget",async()=>{await workspace("budget",{day,month,oldDay:ws.day,oldMonth:ws.month,confirm:true});setNotice("Shared estimates updated. No job started.")});
+     }}>
+      <p>These limits use estimated costs for scripts and images. Your provider may charge a different amount.</p>
+      <label>Daily USD<input required name="day" type="number" min="0" step=".01" defaultValue={ws.day}/></label>
+      <label>Monthly USD<input required name="month" type="number" min="0" step=".01" defaultValue={ws.month}/></label>
+      <button className="secondary" disabled={!!busy}>Review budget change</button>
+     </form>
+    </details>}
    </>}
-   {settings&&settings.pilot_max_character_jobs>0&&selected?.status==="draft"&&!selected.generation_job_id&&!selected.asset_id&&
-    <button className="secondary character-action" disabled={Boolean(busy)||stale||!settings.image_ready||!settings.can_produce}
-     onClick={queueImage}>Queue Sunburst image for selected design</button>}
-   <p className="muted">No images are produced automatically. The pilot is limited to a character linked to the approved episode *The Tryout*; other character designs can still be uploaded and approved.</p>
   </section>
  </div>;
 }
+
