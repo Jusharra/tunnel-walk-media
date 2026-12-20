@@ -87,7 +87,7 @@ async function linkedCharacters(episodeId:string,scriptSection:string){
 }
 async function dependencyCheck(shot:Record<string,unknown>){
  const chars=await linkedCharacters(String(shot.episode_id),String(shot.script_excerpt));
- const ids=chars.map(c=>String(c.metadata?.approved_character_design_id??"")).filter(uuid.test);
+ const ids=chars.map(c=>String(c.metadata?.approved_character_design_id??"")).filter((id:string)=>uuid.test(id));
  const {data:designs,error}=ids.length?await admin.from("character_designs")
   .select("id,entity_id,status,design_version,source_canon_version,asset_id").in("id",ids)
   :{data:[],error:null};
