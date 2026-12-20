@@ -18,3 +18,12 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Validate TypeScript and build
         run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Syntax-check offline production utilities
+        run: |
+          python -m py_compile tools/assemble_episode.py tools/comfyui_render.py tools/animate_panels.py
+          python tools/assemble_episode.py --help
+          python tools/comfyui_render.py --help
+          python tools/animate_panels.py --help
