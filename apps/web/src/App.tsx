@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PublicSite from "./PublicSite";
 import ProductionStudio from "./ProductionStudio";
+import CharacterDesignStudio from "./CharacterDesignStudio";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -12,14 +13,15 @@ import {
 import { configured, getEpisodes, reviewEpisode, supabase } from "./lib/supabase";
 import type { Episode, ReviewDecision, ReviewKind } from "./lib/supabase";
 
-type View = "overview" | "episodes" | "publishing" | "automation" | "finances";
+type View = "overview" | "episodes" | "characters" | "publishing" | "automation" | "finances";
 const titles: Record<View,string> = {
-  overview:"Overview",episodes:"Episode Studio",publishing:"Distribution",
+  overview:"Overview",episodes:"Episode Studio",characters:"Character Design",publishing:"Distribution",
   automation:"Production Engine",finances:"Revenue & Costs",
 };
 const sidebar = [
   { id:"overview" as View, label:"Overview", icon:LayoutDashboard },
   { id:"episodes" as View, label:"Episode Studio", icon:Clapperboard },
+  { id:"characters" as View, label:"Character Design", icon:Users },
   { id:"publishing" as View, label:"Distribution", icon:RadioTower },
   { id:"automation" as View, label:"Production Engine", icon:Zap },
   { id:"finances" as View, label:"Revenue & Costs", icon:CircleDollarSign },
@@ -134,7 +136,7 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
  return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading}>
    {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
-   view==="automation"?<ProductionStudio episodes={episodes}/>:view==="publishing"||view==="finances"?<ComingSoon view={view}/>:
+   view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="publishing"||view==="finances"?<ComingSoon view={view}/>:
    <div className="content-container">
      <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / PRODUCTION SYSTEM</p><h1>{view==="overview"?"Your network, at a glance.":"The Episode Studio."}</h1><p className="subtitle">{view==="overview"?"Everything that needs your attention, in one place.":"Review stories, manage approvals, and keep the universe consistent."}</p></div><button className="secondary refresh" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> Refresh</button></div>
      {view==="overview"&&<><div className="metric-grid">

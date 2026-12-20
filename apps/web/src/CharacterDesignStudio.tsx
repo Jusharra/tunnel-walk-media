@@ -1,0 +1,297 @@
+import {useEffect,useState} from "react";
+import {supabase} from "./lib/supabase";
+
+type Character={
+ id:string;name:string;role:string|null;kind:string;look_notes:string|null;
+ prompt_snippet:string|null;reference_sheet:string|null;canonical_version:number;
+ metadata:Record<string,unknown>;
+};
+type Design={
+ id:string;entity_id:string;design_version:number;design_type:string;source:string;
+ status:string;source_canon_version:number;prompt_text:string;direction_notes:string|null;
+ asset_id:string|null;generation_job_id:string|null;review_note:string|null;created_at:string;
+};
+type Asset={id:string;signed_url:string|null;status:string;asset_version:number};
+type Job={id:string;state:string;error_details:string|null;result:Record<string,unknown>|null};
+type Settings={
+ can_edit:boolean;can_produce:boolean;can_authorize:boolean;image_ready:boolean;
+ image_model:string|null;pilot_max_character_jobs:number;image_estimate_usd:number;
+ daily_estimated_usd:number;monthly_estimated_usd:number;
+};
+type ResponseData={characters?:Character[];designs?:Design[];assets?:Asset[];jobs?:Job[];
+ production?:Settings;design?:Design;job?:Job;authorized?:boolean;
+ asset_id?:string;review?:{decision:string};profile?:{canonical_version:number}};
+async function api(method:"GET"|"POST",body?:object):Promise<ResponseData>{
+ if(!supabase)throw Error("Supabase not connected");
+ const {data,error}=await supabase.functions.invoke("character-design",{method,...(body?{body}:{})});
+ if(error){
+  const response=(error as {context?:Response}).context;
+  if(response&&typeof response.json==="function"){
+   const details=await response.json().catch(()=>null) as {error?:string}|null;
+   if(details?.error)throw Error(details.error);
+  }
+  throw Error(error.message);
+ }
+ if(data?.error)throw Error(data.error);
+ return data as ResponseData;
+}
+const titles:Record<string,string>={
+ model_sheet:"Character model sheet",portrait:"Portrait",expressions:"Expression sheet",wardrobe:"Wardrobe sheet"
+};
+function base64Image(file:File):Promise<string>{
+ return file.arrayBuffer().then(buf=>{
+  const bytes=new Uint8Array(buf);let binary="";
+  for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+  return btoa(binary);
+ });
+}
+export default function CharacterDesignStudio(){
+ const [characters,setCharacters]=useState<Character[]>([]);
+ const [designs,setDesigns]=useState<Design[]>([]);
+ const [assets,setAssets]=useState<Asset[]>([]);
+ const [jobs,setJobs]=useState<Job[]>([]);
+ const [settings,setSettings]=useState<Settings|null>(null);
+ const [characterId,setCharacterId]=useState("");
+ const [designId,setDesignId]=useState("");
+ const [designType,setDesignType]=useState("model_sheet");
+ const [direction,setDirection]=useState("");
+ const [look,setLook]=useState("");
+ const [snippet,setSnippet]=useState("");
+ const [profileNote,setProfileNote]=useState("");
+ const [reviewNote,setReviewNote]=useState("");
+ const [uploadFile,setUploadFile]=useState<File|null>(null);
+ const [busy,setBusy]=useState("");
+ const [error,setError]=useState("");
+ const [notice,setNotice]=useState("");
+ async function refresh(){
+  try{
+   const data=await api("GET");
+   setCharacters(data.characters??[]);setDesigns(data.designs??[]);
+   setAssets(data.assets??[]);setJobs(data.jobs??[]);
+   setSettings(data.production??null);
+  }catch(e){setError(e instanceof Error?e.message:String(e))}
+ }
+ useEffect(()=>{void refresh()},[]);
+ useEffect(()=>{
+  if(!characterId&&characters.length)setCharacterId(characters[0].id);
+ },[characters,characterId]);
+ const character=characters.find(c=>c.id===characterId)??null;
+ const drafts=designs.filter(d=>d.entity_id===characterId);
+ const selected=drafts.find(d=>d.id===designId)??drafts[0]??null;
+ const asset=selected?assets.find(a=>a.id===selected.asset_id):null;
+ const generatedJob=selected?.generation_job_id?jobs.find(j=>j.id===selected.generation_job_id):null;
+ const stale=Boolean(character&&selected&&selected.source_canon_version!==character.canonical_version);
+ const approved=drafts.find(d=>d.status==="approved");
+ useEffect(()=>{
+  setLook(character?.look_notes??"");
+  setSnippet(character?.prompt_snippet??"");
+  setProfileNote("");
+ },[characterId,character?.canonical_version]);
+ async function submit(label:string,fn:()=>Promise<void>){
+  setBusy(label);setError("");setNotice("");
+  try{await fn();await refresh()}
+  catch(e){setError(e instanceof Error?e.message:String(e))}
+  finally{setBusy("")}
+ }
+ function chooseCharacter(id:string){
+  setCharacterId(id);setDesignId("");setUploadFile(null);
+  setDirection("");setReviewNote("");setError("");setNotice("");
+ }
+ const isDirty=Boolean(character&&(look.trim()!==(character.look_notes??"").trim()||
+   snippet.trim()!==(character.prompt_snippet??"").trim()));
+ function saveProfile(){if(!character)return;
+  void submit("save_profile",async()=>{
+   const r=await api("POST",{action:"save_profile",entity_id:character.id,expected_version:character.canonical_version,
+    look_notes:look,prompt_snippet:snippet,note:profileNote});
+   setNotice("Character canon updated to version "+r.profile?.canonical_version+". Old design briefs may need rebuilding.");
+  });
+ }
+ function createBrief(){
+  if(!character)return;
+  void submit("create_brief",async()=>{
+   const r=await api("POST",{action:"create_brief",entity_id:character.id,
+      design_type:designType,direction_notes:direction});
+   if(r.design)setDesignId(r.design.id);
+   setNotice("New character design brief saved. No image generation or API charge occurred.");
+  });
+ }
+ function upload(){
+  if(!selected||!uploadFile)return;
+  void submit("upload_reference",async()=>{
+   if(uploadFile.size>5000000)throw Error("Maximum image size is 5 MB");
+   if(!["image/jpeg","image/png","image/webp"].includes(uploadFile.type))
+    throw Error("Use JPEG, PNG or WebP");
+   const base64=await base64Image(uploadFile);
+   await api("POST",{action:"upload_reference",design_id:selected.id,mime_type:uploadFile.type,base64});
+   setUploadFile(null);
+   setNotice("Reference image saved privately. It now awaits your visual approval.");
+  });
+ }
+ function review(decision:"approved"|"rejected"|"changes_requested"){
+  if(!selected)return;
+  void submit("review_design",async()=>{
+   await api("POST",{action:"review_design",design_id:selected.id,decision,note:reviewNote});
+   setReviewNote("");
+   setNotice(decision==="approved"?"Approved reference is now canonical for this character. No public release occurred.":
+    decision==="changes_requested"?"Changes requested; character's approved reference remains unchanged.":
+    "Draft rejected; the previous approved reference was preserved.");
+  });
+ }
+ function authorize(){
+  void submit("authorize_character_pilot",async()=>{
+   await api("POST",{action:"authorize_character_pilot",confirm_extra_estimated_usd:0.4});
+   setNotice("One Sunburst character pilot authorized at an estimated $0.40. No image has been generated.");
+  });
+ }
+ function queueImage(){
+  if(!selected)return;
+  void submit("queue_image",async()=>{
+   await api("POST",{action:"queue_image",design_id:selected.id});
+   setNotice("Paid Sunburst character image job queued. Select Run to initiate a billable API request.");
+  });
+ }
+ function runImage(){
+  if(!generatedJob)return;
+  void submit("run_image",async()=>{
+   await api("POST",{action:"run_image",job_id:generatedJob.id});
+   setNotice("Sunburst reference generated. Review its appearance before approving it as canon.");
+  });
+ }
+ return <div className="content-container character-studio">
+  <div className="page-top"><div>
+   <p className="eyebrow">TUNNEL WALK / VISUAL CANON</p><h1>Character Design Studio.</h1>
+   <p className="subtitle">Versioned character profiles, image briefs, private references, editorial review, and controlled Sunburst generation.</p>
+  </div><button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh studio</button></div>
+  <div className="production-banner">
+   <strong>VISUAL CANON CONTROL</strong>
+   <span>{characters.length} character profiles</span>
+   <span>{designs.filter(x=>x.status==="approved").length} approved references</span>
+   <span>Private storage • versioned approvals</span>
+  </div>
+  {error&&<div className="error-box" role="alert">{error}</div>}
+  {notice&&<div className="production-message" role="status">{notice}</div>}
+  <div className="production-grid">
+   <section className="production-panel">
+    <p className="eyebrow">01 / CHARACTER ROSTER</p>
+    <label className="field-label" htmlFor="character-select">CHARACTER</label>
+    <select id="character-select" value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
+     {characters.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+    {character?<><h2 className="character-heading">{character.name}</h2>
+     <p className="muted">{character.role||"Fictional character"} · Canon v{character.canonical_version}</p>
+     <p className="muted">Official visual reference: <strong>{approved?"Approved v"+approved.design_version:"Not yet approved"}</strong></p>
+     <label className="field-label" htmlFor="character-look">CANONICAL APPEARANCE</label>
+     <textarea id="character-look" value={look} onChange={e=>setLook(e.target.value)}
+      readOnly={!settings?.can_edit} maxLength={3500} rows={7}/>
+     <label className="field-label" htmlFor="character-snippet">IMAGE PROMPT ANCHOR</label>
+     <textarea id="character-snippet" value={snippet} onChange={e=>setSnippet(e.target.value)}
+      readOnly={!settings?.can_edit} maxLength={3500} rows={5}/>
+     {settings?.can_edit&&<><label className="field-label" htmlFor="character-profile-note">CHANGE REASON (OPTIONAL)</label>
+      <input id="character-profile-note" maxLength={1000} value={profileNote}
+       onChange={e=>setProfileNote(e.target.value)} placeholder="Why are we updating this character's canon?"/>
+      <button className="secondary character-action" disabled={Boolean(busy)||!isDirty}
+       onClick={saveProfile}>Save versioned character profile</button>
+      <p className="muted">Editing canon increments its version. Existing reference drafts created from older canon cannot be approved.</p></>}
+     <details className="character-bible"><summary>Existing character bible (read-only)</summary>
+      <pre>{character.reference_sheet||"No detailed reference sheet stored."}</pre></details>
+    </>:<p className="muted">No character profiles available.</p>}
+   </section>
+   <section className="production-panel">
+    <p className="eyebrow">02 / NEW DESIGN BRIEF</p>
+    <h2>Art direction</h2>
+    <p className="muted">Start a versioned visual brief grounded in the character's official appearance. Creating a brief costs $0.</p>
+    <label htmlFor="character-design-type" className="field-label">REFERENCE FORMAT</label>
+    <select id="character-design-type" value={designType} onChange={e=>setDesignType(e.target.value)}>
+     {Object.entries(titles).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+    </select>
+    <label htmlFor="character-direction" className="field-label">ADDITIONAL ART DIRECTION</label>
+    <textarea id="character-direction" value={direction} onChange={e=>setDirection(e.target.value)}
+     maxLength={1200} rows={5} placeholder="Camera angles, athletic expressions, non-canonical styling notes, or lighting preferences."/>
+    <button className="primary character-action" disabled={Boolean(busy)||!character||!settings?.can_produce}
+     onClick={createBrief}>Create character design brief · Free</button>
+    <p className="production-tip">Image generation is never triggered by creating a brief. Only an explicit Run action can call the paid image API.</p>
+    <p className="eyebrow">03 / DESIGN VERSIONS</p>
+    <div className="character-design-list">
+     {drafts.length===0?<p className="muted">No design versions yet. Create a free brief above.</p>:
+      drafts.map(d=><button key={d.id} type="button"
+       className={"character-design-row "+(selected?.id===d.id?"active":"")}
+       onClick={()=>{setDesignId(d.id);setReviewNote("");setUploadFile(null)}}>
+       <strong>v{d.design_version} · {titles[d.design_type]||d.design_type}</strong>
+       <span>{d.status.replaceAll("_"," ")} · {d.source}</span>
+      </button>)}
+    </div>
+   </section>
+  </div>
+  {selected&&<section className="production-panel character-design-workspace">
+   <div className="production-output-heading">
+    <div><p className="eyebrow">04 / DESIGN WORKSPACE</p>
+     <h2>{character?.name} · Design v{selected.design_version}</h2>
+     <p className="muted">Status: <strong>{selected.status.replaceAll("_"," ")}</strong> · Canon source v{selected.source_canon_version}</p>
+    </div>
+    {asset?.signed_url&&<a className="secondary" target="_blank" rel="noreferrer" href={asset.signed_url}>Open private image</a>}
+   </div>
+   {stale&&<div className="error-box" role="alert">
+    Character canon has changed since this design brief was created. Start a new brief before approval or paid rendering.
+   </div>}
+   <div className="character-detail-grid">
+    <div><p className="eyebrow">APPROVAL ARTIFACT</p>
+     {asset?.signed_url?<img className="character-reference-image" src={asset.signed_url} alt={"Visual reference for "+(character?.name||"character")}/>:
+      <div className="character-image-placeholder">No image attached yet.<br/><small>Upload your artwork or run the authorized Sunburst pilot.</small></div>}
+     {selected.review_note&&<p className="muted">Last editorial note: {selected.review_note}</p>}
+    </div>
+    <div>
+     <p className="eyebrow">CANONICAL PROMPT SNAPSHOT</p>
+     <details className="character-bible"><summary>View complete image-generation prompt</summary><pre>{selected.prompt_text}</pre></details>
+     {selected.status==="draft"&&!selected.generation_job_id&&!stale&&<>
+      <label className="field-label" htmlFor="character-upload">UPLOAD REFERENCE IMAGE (FREE)</label>
+      <input id="character-upload" type="file" accept="image/png,image/jpeg,image/webp"
+       onChange={e=>setUploadFile(e.target.files?.[0]??null)}/>
+      <p className="muted">PNG, JPEG, or WebP; up to 5 MB. Stored in private Supabase storage.</p>
+      <button className="secondary character-action" disabled={!uploadFile||Boolean(busy)||!settings?.can_produce}
+       onClick={upload}>Upload reference for review</button>
+     </>}
+     {selected.status==="draft"&&selected.generation_job_id&&<div className="production-message">
+      <strong>Sunburst job: {generatedJob?.state??"queued"}</strong>
+      {generatedJob?.error_details&&<p>{generatedJob.error_details}</p>}
+      {generatedJob?.state==="queued"&&<button className="primary character-action"
+       disabled={Boolean(busy)} onClick={runImage}>Run image generation · Paid request</button>}
+      <p>Running incurs an image API charge. The application's $0.40 estimate is not a provider billing guarantee.</p>
+     </div>}
+     {selected.status==="review"&&asset?.signed_url&&<div className="character-review">
+      <p className="eyebrow">05 / VISUAL APPROVAL</p>
+      <p className="muted">Verify facial features, hairstyle, skin tone, clothing, proportions, and distinguishing marks against the canonical profile.</p>
+      <label className="field-label" htmlFor="character-review-note">EDITORIAL NOTES</label>
+      <textarea id="character-review-note" rows={3} maxLength={2000}
+       placeholder="Explain any visual changes required..." value={reviewNote}
+       onChange={e=>setReviewNote(e.target.value)}/>
+      {settings?.can_edit?<div className="character-button-group">
+       <button className="secondary danger" disabled={Boolean(busy)||stale||reviewNote.trim().length<10}
+        onClick={()=>review("rejected")}>Reject</button>
+       <button className="secondary" disabled={Boolean(busy)||stale||reviewNote.trim().length<10}
+        onClick={()=>review("changes_requested")}>Request changes</button>
+       <button className="primary" disabled={Boolean(busy)||stale}
+        onClick={()=>review("approved")}>Approve as official reference</button>
+      </div>:<p className="muted">Only an owner or editor can approve the visual canon.</p>}
+     </div>}
+    </div>
+   </div>
+  </section>}
+  <section className="production-panel character-pilot">
+   <p className="eyebrow">06 / SUNBURST GENERATION CONTROLS</p>
+   <h2>Controlled character image pilot</h2>
+   <p className="muted">The Sunburst integration uses your configured OpenAI image provider to render a single reference sheet. It is optional: manual image uploads and approvals remain free of external generation charges.</p>
+   <p className="muted">Image provider: <strong>{settings?.image_ready?"Configured":"Not configured"}</strong>
+    {" · "}Pilot runs authorized: <strong>{settings?.pilot_max_character_jobs??0}</strong>
+    {" · "}Estimate per image: <strong>${Number(settings?.image_estimate_usd??0.4).toFixed(2)}</strong></p>
+   {settings?.can_authorize&&settings.pilot_max_character_jobs===0&&<>
+    <p className="production-tip">Explicitly authorize one additional estimated $0.40 image run. Daily estimated spending allowance increases from $1.50 to $1.90; monthly allowance remains $2.00. This does not generate anything and does not guarantee actual provider cost.</p>
+    <button className="secondary character-action" disabled={Boolean(busy)||!settings.image_ready}
+     onClick={authorize}>Authorize one Sunburst character pilot · Estimated $0.40</button>
+   </>}
+   {settings&&settings.pilot_max_character_jobs>0&&selected?.status==="draft"&&!selected.generation_job_id&&!selected.asset_id&&
+    <button className="secondary character-action" disabled={Boolean(busy)||stale||!settings.image_ready||!settings.can_produce}
+     onClick={queueImage}>Queue Sunburst image for selected design</button>}
+   <p className="muted">No images are produced automatically. The pilot is limited to a character linked to the approved episode *The Tryout*; other character designs can still be uploaded and approved.</p>
+  </section>
+ </div>;
+}
