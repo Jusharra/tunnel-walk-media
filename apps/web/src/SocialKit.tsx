@@ -2,8 +2,9 @@ import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 import type {Episode} from "./lib/supabase";
 
-export function SocialKit({episode,url,live,metadata}:{episode:Episode;url:string;live:boolean;metadata:string}){
+export function SocialKit({episode,url,live,scheduled,metadata}:{episode:Episode;url:string;live:boolean;scheduled?:boolean;metadata:string}){
  const [instagram,ig]=useState(false),[threads,th]=useState(false),[youtube,yt]=useState(false),[cross,setCross]=useState(false);
+ useEffect(()=>{if(scheduled||live){ig(true);th(true);yt(true)}},[scheduled,live]);
  const pilot=episode.id==="b9f1e123-31db-443a-a6a7-e8101bd1aae3";
  const [name,rename]=useState(pilot?"The Late Bloom":"Tunnel Walk Originals");
  useEffect(()=>{let active=true;supabase?.rpc("network_studio").then(({data})=>{
@@ -26,8 +27,8 @@ export function SocialKit({episode,url,live,metadata}:{episode:Episode;url:strin
      {live&&<a className="secondary pipeline-link" href={href} target="_blank" rel="noreferrer">Open {name}</a>}</div></div>
  }
  return <section className="production-panel social-kit">
-   <p className="eyebrow">04 / OPTIONAL SOCIAL CHANNELS</p><h2>Share the premiere</h2>
-   <p className="muted">Website first. Choose any additional channels to prepare editable copy. Drafts last until you change episodes or leave this screen. Posting is manual.</p>
+   <p className="eyebrow">04 / OPTIONAL SOCIAL CHANNELS</p><h2>Manual social drafts</h2>
+   <p className="muted">Each draft uses this episode’s website link. Download edits before leaving this screen. Open each channel and post manually after the website premiere.</p>
    <div className="pipeline-buttons">{[["Website · Primary",true,()=>{}],["Instagram",instagram,()=>{ig(!instagram);setCross(false)}],["Threads",threads,()=>{th(!threads);setCross(false)}],["YouTube",youtube,()=>yt(!youtube)]].map(([name,on,toggle],i)=>
      <button key={String(name)} disabled={!i} className={on?"primary":"secondary"} aria-pressed={Boolean(on)} onClick={toggle as ()=>void}>{String(name)}</button>)}</div>
    {instagram&&threads&&<label className="pipeline-checkbox"><input type="checkbox" checked={cross} onChange={e=>setCross(e.target.checked)}/>Use Instagram’s Share to Threads option for this post if available.</label>}

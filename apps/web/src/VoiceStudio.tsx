@@ -5,7 +5,8 @@ import type {Assignment} from "./VoicePicker";
 import "./voice-studio.css";
 
 type Person={id:string;name:string;role:string|null;lines:string[]};
-type Voice={id:string;name:string;tags:string[];description:string;preview:string|null;owner:string|null;rate:number|null};
+type Read={id:string;name:string;characters:number;started:number;url:string};
+type Voice={category?:string;id:string;name:string;tags:string[];description:string;preview:string|null;owner:string|null;rate:number|null};
 type Filter={search:string;gender:string;age:string};
 type Page={voices:Voice[];next:string|null};
 type Roster={people:Person[];owner:boolean;can_edit:boolean;configured:boolean};
@@ -83,6 +84,11 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
  const [saved,save]=useState<Assignment|null>();
  const [line,write]=useState(person.lines[0]??"");
  const [notice,say]=useState(""),[error,fail]=useState(""),[task,setTask]=useState("");
+ const [history,setHistory]=useState<Read[]>([]);
+ async function getHistory(){
+  const result=await call<{reads:Read[]}>("history",id);
+  setHistory(result.reads);
+ }
  const [takes,keep]=useState<Record<string,string>>({});
  const [added,remember]=useState<Record<string,string>>({});
  const [consent,agree]=useState<string>("");
@@ -114,6 +120,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
  }
  useEffect(()=>{
   call<{saved:Assignment|null}>("casting",id).then(r=>save(r.saved)).catch(e=>fail(message(e)));
+  if(owner)void getHistory().catch(()=>{});
   void search(true,initial,undefined,true);
   return ()=>{request.current++};
  },[id]);
@@ -138,8 +145,9 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
    if(!url){
     if(!window.confirm("Use ElevenLabs credits for one private read by "+v.name+"?\n\n“"+activeLine+"”\n\n"+activeLine.length+" characters will be sent. Voice rates may vary. This does not change the cast or publish audio."))return;
     setTask("Generating a private read…");
-    url=(await call<{url:string}>("audition",id,{...params,confirm_paid_request:true})).url;
+    url=(await call<{url:string}>("audition",id,{...params,label:v.name,confirm_paid_request:true})).url;
    }
+   if(!cached.url)void getHistory().catch(()=>{});
    keep(old=>({...old,[keyFor(v)]:url!}));
    say(cached.url?"Saved read loaded. No additional credits used.":"Private audition ready. Play it below the sample.");
   });
@@ -162,11 +170,24 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
  }
  return <div onPlayCapture={e=>{for(const track of e.currentTarget.querySelectorAll("audio"))if(track!==e.target)track.pause()}}>
   <div className="vs-strip"><AudioLines size={20}/><span>{name}</span><span>{saved===undefined?"Checking cast…":saved?"Recurring voice · "+saved.name:"No recurring voice assigned"}</span></div>
+  {owner&&history.length>0&&<section className="vs-box saved-reads">
+   <div className="vs-between"><h2>Saved dialogue · {name}</h2>
+    <button disabled={busy} onClick={()=>void run("Refreshing…",getHistory)}>Refresh audio</button></div>
+   <p>Replay up to six recent auditions here for free. Choose A or B to compare or assign a voice below.</p>
+   {history.map((r,i)=><details key={r.url} open={i===0}>
+    <summary>{r.name} · {r.characters} characters · {new Date(r.started).toLocaleDateString()}</summary>
+    <audio controls preload="none" src={r.url} aria-label={"Saved dialogue by "+r.name}/>
+    <div className="vs-pair">{letters.map((s,index)=><button key={s} disabled={busy||loading} onClick={()=>{
+     select(rows.find(v=>v.id===r.id)??{id:r.id,name:r.name,tags:["Saved audition"],owner:null,rate:null,preview:null,description:""},index);
+     section.current?.scrollIntoView({behavior:"smooth"});
+    }}>Compare {s} · {r.name}</button>)}</div>
+   </details>)}
+  </section>}
   <div className="vs-grid">
    <section className="vs-box vs-browser">
     <div className="vs-tabs">{["Voice Library","My Voices"].map((label,i)=>
      <button key={label} aria-pressed={shared===(i===0)} onClick={()=>changeSource(i===0)}>{label}</button>)}</div>
-    <p>{shared?"Search the wider ElevenLabs catalog in English. Samples are free.":"Your account voices and ElevenLabs defaults."}</p>
+    <p>{shared?"Free samples from the wider English catalog. For free-plan dialogue tests, open My Voices and choose a built-in voice.":"Your account voices and ElevenLabs defaults. Free-plan auditions are for personal testing only."}</p>
     <form onSubmit={e=>{e.preventDefault();void search(shared,filters)}}>
      <div className="vs-query"><input aria-label="Search voices" type="search" placeholder="Name, style or accent" maxLength={100} value={filters.search} onChange={e=>edit({...filters,search:e.target.value})}/>
      <button className="vs-main" aria-label="Search" disabled={loading}><Search size={17}/></button></div>
@@ -185,7 +206,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
     </form>
     <div className="vs-results" ref={results}>
      {rows.map(v=><div key={v.id} className="vs-result">
-      <strong>{v.name}</strong><small>{v.tags.join(" · ")}</small>
+      <strong>{v.name}</strong><small>{v.category==="premade"?"Built-in · ":""}{v.tags.join(" · ")}</small>
       {sample(v)}
       <div className="vs-pair">{letters.map((s,i)=><button key={s} disabled={busy} aria-pressed={slots[i]?.id===v.id} onClick={()=>select(v,i)}>{slots[i]?.id===v.id?"✓ In ":"Compare "}{s}</button>)}</div>
      </div>)}
@@ -209,7 +230,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
      <div className="vs-between"><span className="vs-letter">{letters[i]}</span>
       {v&&<button aria-label={"Clear "+letters[i]} disabled={busy} onClick={()=>select(null,i)}><X size={15}/></button>}</div>
      {!v?<p>Choose Compare {letters[i]} on a voice to place it here.</p>:<>
-      <h3>{v.name}</h3><small>{v.tags.join(" · ")}</small>
+      <h3>{v.name}</h3><small>{v.category==="premade"?"Built-in · ":""}{v.tags.join(" · ")}</small>
       {v.description&&<details><summary>Voice profile</summary><p>{v.description}</p></details>}
       <span className="eyebrow">Free sample</span>{sample(v)}
       {owner&&<>

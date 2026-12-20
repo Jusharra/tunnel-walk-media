@@ -14,7 +14,7 @@ export default function ProductionGuide({page,onPage,episodes,identity,pages,rol
  const [position,move]=useState(0);
  const [episodeId,choose]=useState("");
  const ref=useRef<HTMLDialogElement>(null);
- const key="tw-whatsnew-v3:"+identity;
+ const key="tw-whatsnew-v4:"+identity;
  const steps=guideSteps(role==="owner").filter(s=>pages[s.page]);
  const index=Math.min(position,steps.length-1);
  const step=steps[index];
@@ -37,7 +37,7 @@ export default function ProductionGuide({page,onPage,episodes,identity,pages,rol
   if(mode==="tour"){
    const matches=steps.flatMap((s,i)=>s.page===page?[i]:[]);
    const late=(page==="episodes"&&selected?.stage==="awaiting_release_approval")||
-    (page==="publishing"&&["published","release_approved"].includes(selected?.stage??""))||
+    (page==="publishing"&&["published","scheduled","release_approved"].includes(selected?.stage??""))||
     (page==="network"&&!!episodeId&&["idea","writing"].includes(selected?.stage??""));
    move((late?matches.at(-1):matches[0])??0);
   }
@@ -122,6 +122,10 @@ function Checklist({id,pages,page,go,guide}:{id:string;pages:Pages;page:TourPage
     if(!supabase)throw Error();
     const {data,error}=await supabase.functions.invoke<Readiness>("production-workflow?checklist=1&episode_id="+encodeURIComponent(id),{method:"GET"});
     if(error||!data||data.id!==id||!Array.isArray(data.characters))throw Error();
+    if(data.stage==="scheduled"){
+     const status=await supabase.rpc("website_premiere_status",{episode:id});
+     if(status.data)data.premiere=status.data;
+    }
     if(active)set(data);
    }catch{if(active)fail("Could not load this episode’s status. Refresh the checklist to try again.")}
   }
@@ -143,20 +147,26 @@ function Progress({r,page,pages,go}:{r:Readiness;page:TourPage;pages:Pages;go:Go
  const cast=r.characters;
  const missing=(key:"voice"|"art")=>cast.filter(c=>!c[key]).map(c=>c.name);
  const summary=(key:"voice"|"art")=>!cast.length?"No linked characters":!missing(key).length?(cast.length===1?"1 of 1 character":"All "+cast.length+" linked characters"):"Missing for "+missing(key).join(", ");
- const releaseStage=live?"Published":r.stage==="release_approved"?"Approved for website":r.stage==="awaiting_release_approval"?"Review pending":"Not yet approved";
+ const premiere=r.premiere;
+ const schedule=premiere?(premiere.paused?"Paused · ":"Scheduled · ")+new Date(premiere.run_at).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Refresh in Publishing Center";
+ const releaseStage=r.stage==="scheduled"?schedule:live?"Published":r.stage==="release_approved"?"Approved for website":r.stage==="awaiting_release_approval"?"Review pending":"Not yet approved";
  const checks=[
   ["Character references",summary("art")],
   ["Recurring voices",summary("voice")],
-  ["Script",r.script?"Approved for this version":"Approval pending"],
+  ["Story review",r.stage==="awaiting_story_approval"?"Awaiting your decision":["writing","idea","blocked","archived"].includes(r.stage)?"Check Episode Studio":"Complete"],
+  ["Production",r.stage==="story_approved"?"Awaiting authorization":["producing","qa","awaiting_release_approval","release_approved","scheduled","published"].includes(r.stage)?"Authorized":"Pending"],
+  ["Production script",r.script?"Approved for this version":"Approval pending"],
   ["Storyboard",!r.panels?"No frames yet":r.approved+" of "+r.panels+" frames approved"],
   ["Production files",r.assets+" approved"],
   ["Final MP4",r.selected?"Approved and selected":r.master?"Approved, select it in the package":"No approved master"],
   ["Release package",r.release?r.release[0].toUpperCase()+r.release.slice(1).replaceAll("_"," "):"Not saved"],
   ["Release QA",r.qa==="not_run"?"Not run":r.qa==="passed"?"Passed":"Blocked"],
-  ["Website",releaseStage]
+  ["Release review",["release_approved","scheduled","published"].includes(r.stage)?"Approved":r.stage==="awaiting_release_approval"?"Awaiting your decision":"Pending"],
+  ["Website",releaseStage],
+  ["Optional social drafts",live?"Review and post manually":r.stage==="scheduled"?"Ready in Publishing Center":"Share after premiere"]
  ];
  return <>
-  <div className="guide-stage">{r.stage.replaceAll("_"," ")} · Version {r.version}</div>
+  <div className="guide-stage">{r.premiere?.paused?"premiere paused":r.stage.replaceAll("_"," ")} · Version {r.version}</div>
   <div className="guide-next" role="status">
    <span className="guide-kicker">{live?"ON THE WEBSITE":"NEXT ACTION"} · {pages[next.page]??"Ask an editor"}</span>
    <strong>{next.task}</strong>

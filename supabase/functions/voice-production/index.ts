@@ -38,7 +38,22 @@ async function provider(path:string,body?:unknown){
  if(!key)throw Error("Add ELEVENLABS_API_KEY to Supabase Edge Function Secrets first.");
  const res=await fetch(modelUrl+path,{method:body?"POST":"GET",headers:{"xi-api-key":key,"Content-Type":"application/json"},
   body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(65000)});
- if(!res.ok)throw Error("ElevenLabs HTTP "+res.status+". Check the key, voice access and remaining credits. No automatic retry.");
+ if(!res.ok){
+  const payload=await res.json().catch(()=>null);
+  const detail=payload?.detail;
+  // Only expose recognized causes and short provider codes, never raw responses or credentials.
+  const code=String(detail?.status||detail?.code||payload?.code||"").toLowerCase();
+  const info=(code+" "+String(detail?.message??"")).toLowerCase();
+  const hint=/free (tier|plan|account)|subscription_required|paid plan|upgrade your|only available.*paid/.test(info)
+   ? "Plan restriction. For a private test, choose a built-in voice under My Voices. Shared library voices may require a paid plan."
+   :/quota|insufficient.*credit|credit_limit/.test(info)?"Credit limit reached. Check both workspace usage and the website key’s spending limit."
+   :/missing_permissions|missing permission|insufficient_permissions/.test(info)?"This key lacks permission for "+(path.includes("text-to-speech")?"Text to Speech.":path.includes("/voices/add/")?"adding voices.":"reading voices.")
+   :/invalid_api_key|invalid key|unauthenticated/.test(info)?"The website key was rejected. Check the Supabase secret."
+   :/voice_not_found|voice_not_available|voice_not_allowed/.test(info)?"Voice unavailable. Check access in My Voices or choose another voice."
+   :/unusual_activity|detected_unusual|suspicious/.test(info)?"ElevenLabs has restricted this request. Check your account notices or contact ElevenLabs support."
+   :res.status===429?"Too many requests. Wait before trying again.":"Request declined. Check the provider dashboard for details.";
+  throw Error("ElevenLabs HTTP "+res.status+(/^[a-z_]{3,55}$/.test(code)?" ("+code+")":"")+". "+hint);
+ }
  return res;
 }
 function view(v:any){
@@ -120,7 +135,7 @@ async function audition(req:Request,input:any,entity:string,actor:string){
  }catch(e){
   if(e instanceof Error&&/^ElevenLabs HTTP 4\d\d/.test(e.message)){
    await db.from("app_settings").delete().eq("key",lock);
-   return send(req,{error:"ElevenLabs declined this read. Check Text to Speech access, credits and voice availability. Try adding the voice to My Voices first."},422);
+   return send(req,{error:e.message},422);
   }
   throw Error("Read interrupted. Check provider history before requesting another take.");
  }
@@ -128,7 +143,7 @@ async function audition(req:Request,input:any,entity:string,actor:string){
  if(audio.length<512||audio.length>5000000)throw Error("Unexpected audio length. Check ElevenLabs history.");
  const {error:upload}=await db.storage.from(bucket).upload(path,audio,{contentType:"audio/mpeg",upsert:false});
  if(upload)throw Error("Could not store this read. Check ElevenLabs history.");
- const {error:mark}=await db.from("app_settings").update({value:{...audit,ready:true},updated_at:new Date().toISOString()}).eq("key",lock);
+ const {error:mark}=await db.from("app_settings").update({value:{...audit,ready:true,label:String(input.label||id).trim().slice(0,120)},updated_at:new Date().toISOString()}).eq("key",lock);
  if(mark)throw Error("Audio saved but registration failed. Do not regenerate.");
  return await signed(false);
 }
@@ -145,12 +160,28 @@ Deno.serve(async req=>{
    const roles=people.map(p=>({...p,lines:original.filter(c=>c.who===pilotRoles[p.id]).map(c=>c.text)}));
    return send(req,{people:roles,can_edit:editor,owner,configured:!!key});
   }
-  if(["casting","voices","discover","add_voice","audition","replay","assign"].includes(action)){
+  if(["history","casting","voices","discover","add_voice","audition","replay","assign"].includes(action)){
    const entity=String(input.entity_id??"");
    if(!uid.test(entity))return send(req,{error:"Select a character"},400);
    const {data:character}=await db.from("world_entities").select("id").eq("id",entity).eq("kind","character").single();
    if(!character)return send(req,{error:"Character not found"},404);
    const saved=(await casting([entity]))[0]?.value??null;
+   if(action==="history"){
+    if(!owner)return send(req,{error:"Only the owner can replay auditions."},403);
+    const {data,error}=await db.from("app_settings").select("key,value").like("key","twm-audition:%")
+     .eq("value->>entity",entity).eq("value->>actor",user.id).eq("value->>ready","true")
+     .order("updated_at",{ascending:false}).limit(6);
+    if(error)throw Error("Could not load saved reads.");
+    const reads=await Promise.all((data??[]).map(async row=>{
+     const digest=row.key.slice("twm-audition:".length);
+     const {id,label,characters,started}=row.value;
+     if(!/^[a-f0-9]{64}$/.test(digest)||!voiceId.test(id))return null;
+     const link=await db.storage.from(bucket).createSignedUrl("auditions/"+entity+"/"+digest+".mp3",1800);
+     if(!link.data?.signedUrl)return null;
+     return {id,name:label||id,characters,started,url:link.data.signedUrl};
+    }));
+    return send(req,{reads:reads.filter(Boolean)});
+   }
    if(action==="casting")return send(req,{saved,configured:!!key,can_edit:editor});
    if(!editor)return send(req,{error:"Editor permission required"},403);
    if(action==="voices"||action==="discover")return await browse(req,input);

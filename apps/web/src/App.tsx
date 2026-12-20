@@ -1,3 +1,4 @@
+import "./editorial.css";
 import VoiceStudio from "./VoiceStudio";
 import Network from "./Network";
 import Channels from "./Channels";
@@ -95,20 +96,46 @@ function ReviewDialog({episode,close,submitted}:{
 }) {
  const stage=reviewStages[episode.stage];const [note,setNote]=useState("");
  const [busy,setBusy]=useState<ReviewDecision|null>(null);const [error,setError]=useState("");
- const action=async(decision:ReviewDecision)=>{setBusy(decision);setError("");
+ const [copy,setCopy]=useState<{script:string|null;beats:string|null}>();
+ const [issue,setIssue]=useState(""),[attempt,retry]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  async function loadStory(){
+   try{
+    const {data,error}=await supabase!.from("episodes").select("stage,content_version,script,beats").eq("id",episode.id).single();
+    if(!active)return;
+    if(error||!data)throw Error();
+    if(data.stage!==episode.stage||data.content_version!==episode.content_version){
+     setIssue("This episode changed. Close this window and refresh the episode list.");
+    }else setCopy(data);
+   }catch{if(active)setIssue("Could not load the review copy. Try again before deciding.")}
+  }
+  void loadStory();
+  return ()=>{active=false};
+ },[episode,attempt]);
+ const action=async(decision:ReviewDecision)=>{if(!copy||busy)return;setBusy(decision);setError("");
    try{await reviewEpisode(episode.id,episode.content_version,stage.kind,decision,note);await submitted();close();}
    catch(e){setError(e instanceof Error?e.message:"Approval failed.");}
    finally{setBusy(null);}
  };
- return <div className="modal-backdrop" onClick={close}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={e=>e.stopPropagation()}>
-   <div className="modal-top"><span className="eyebrow">EDITORIAL / {stage.kind.toUpperCase()}</span><button aria-label="Close" className="icon-btn" onClick={close}><X size={20}/></button></div>
+ return <div className="modal-backdrop" onClick={()=>{if(!busy)close()}}><section className="modal editorial-review" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={e=>e.stopPropagation()}>
+   <div className="modal-top"><span className="eyebrow">EDITORIAL / {stage.kind.toUpperCase()}</span><button aria-label="Close" className="icon-btn" disabled={!!busy} onClick={close}><X size={20}/></button></div>
    <h2 id="review-title">{episode.title}</h2><p className="muted">{episode.logline||"No logline available."}</p>
    <div className="modal-info"><span>Episode {String(episode.episode_number).padStart(2,"0")}</span><span>Version {episode.content_version}</span><span>{stageNames[episode.stage]}</span></div>
+   {issue?<div className="error-box" role="alert">{issue} <button className="secondary" onClick={()=>{setIssue("");retry(attempt+1)}}>Retry</button></div>:
+    !copy?<p role="status">Loading story beats and script…</p>:<>
+     <section><h3>Story beats</h3>
+      <p className="review-copy">{copy.beats?.trim()||"No story beats have been saved for this version."}</p>
+     </section>
+     <section><h3>Full script</h3>
+      <p className="review-copy">{copy.script?.trim()||"This version has a synopsis only. Script review is a separate step in Production Engine."}</p>
+     </section>
+    </>}
    {stage.kind==="production"&&<div className="notice"><Activity size={17}/> After approval, queue and run jobs manually in Production Engine.</div>}
    {stage.kind==="release"&&<div className="notice"><Activity size={17}/> After approval, confirm the website premiere in Publishing Center.</div>}
    <label htmlFor="review-notes" className="field-label">REVIEW NOTES (OPTIONAL)</label><textarea id="review-notes" value={note} onChange={e=>setNote(e.target.value)} maxLength={2000} placeholder="What should we change or keep?"/>
    {error&&<div className="error-box" role="alert">{error}</div>}
-   <div className="modal-actions"><button className="secondary danger" disabled={busy!==null} onClick={()=>action("rejected")}><XCircle size={16}/> Reject</button><button className="secondary" disabled={busy!==null} onClick={()=>action("revision_requested")}>Request changes</button><button className="primary" disabled={busy!==null} onClick={()=>action("approved")}><Check size={16}/>{busy?"Saving…":"Approve"}</button></div>
+   <div className="modal-actions"><button className="secondary danger" disabled={!copy||busy!==null} onClick={()=>action("rejected")}><XCircle size={16}/> Reject</button><button className="secondary" disabled={!copy||busy!==null} onClick={()=>action("revision_requested")}>Request changes</button><button className="primary" disabled={!copy||busy!==null} onClick={()=>action("approved")}><Check size={16}/>{busy?"Saving…":"Approve"}</button></div>
  </section></div>;
 }
 
@@ -157,7 +184,7 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
        <div className="metric-card"><span className="metric-label">TOTAL EPISODES<Film size={17}/></span><strong>{loading?"—":episodes.length}</strong><small>All series</small></div>
        <div className="metric-card metric-attention"><span className="metric-label">NEEDS REVIEW<Clock3 size={17}/></span><strong>{loading?"—":awaiting.length}</strong><small>Editorial decisions pending</small></div>
        <div className="metric-card"><span className="metric-label">RELEASED / SCHEDULED<CheckCircle2 size={17}/></span><strong>{loading?"—":scheduled}</strong><small>Across the current catalog</small></div>
-       <div className="metric-card"><span className="metric-label">LIVE AUTOMATIONS<Zap size={17}/></span><strong>0</strong><small>Production jobs run manually</small></div>
+       <div className="metric-card"><span className="metric-label">WEBSITE PREMIERES<Zap size={17}/></span><strong>{loading?"—":episodes.filter(e=>e.stage==="scheduled").length}</strong><small>Check times in Publishing Center</small></div>
      </div><div className="section-split"><div><span className="eyebrow">YOUR REVIEW QUEUE</span><h2>Decisions waiting for you <span className="count-pill">{awaiting.length}</span></h2></div><button className="text-link" onClick={()=>setView("episodes")}>View all episodes <ArrowRight size={17}/></button></div></>}
      {view==="episodes"&&<div className="section-split"><div><span className="eyebrow">TUNNEL WALK ORIGINALS</span><h2>Episode catalog <span className="count-pill">{episodes.length}</span></h2></div></div>}
      <div className="episode-list">{loading?<div className="loading-state"><RefreshCw size={20} className="spin"/> Loading episodes…</div>:

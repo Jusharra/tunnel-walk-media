@@ -18,7 +18,7 @@ export function guideSteps(owner:boolean):Step[]{
     "Save the design brief. Upload artwork you can use or review the cost before generating it. Approve the reference you want to reuse.",
     "Check Assigned voice. Manage Voice opens Voice Studio for this character. Skip casting if the saved voice already fits."]},
   {page:"voices",heading:"Choose a recurring voice",intro:"Voice Studio lets you compare performances before assigning a voice to a character.",
-   tasks:["Check the character at the top. Voice Library searches the wider English catalog. My Voices shows account voices and defaults.",
+   tasks:["Select a character. Play Saved dialogue to hear recent auditions for free. For a free-plan test, use a built-in voice in My Voices.",
     "Choose Compare A and Compare B. Listen to the free samples, then try the same line with Test dialogue. Owners confirm credits for new reads.",
     "Add a voice to My Voices if needed. Confirm usage rights and choose Assign A or B permanently. Auditions stay private. Record episode lines in Assets & Animation."]},
   {page:"network",heading:"Draft the episode and link its cast",intro:"The Episodes tab in Network Studio is where you write a synopsis and connect the people in the story.",
@@ -26,7 +26,7 @@ export function guideSteps(owner:boolean):Step[]{
     "Write the story synopsis and select the cast. Make sure every speaker is linked before review.",
     "Use Save episode to keep a draft. When ready, check Submit for story review and save again."]},
   {page:"episodes",heading:"Review the story and authorize production",intro:"Episode Studio is your catalog and approval queue. The action on each episode depends on its stage.",
-   tasks:["Find the episode by number and title. Select Review story and check the synopsis and cast before deciding.",
+   tasks:["Find the episode by number and title. Choose Review story. Read the synopsis, story beats and full script where available. Check names, dialogue and continuity.",
     "Request changes with a note if revisions are needed. After story approval, choose Authorize production for a separate decision.",
     "A producing episode can move to Production Engine. If the action says Review release, skip ahead to the final review."]},
   {page:"automation",heading:"Prepare the script and storyboard",intro:"Production Engine manages creative jobs, script review and storyboard frames.",
@@ -45,9 +45,9 @@ export function guideSteps(owner:boolean):Step[]{
    tasks:["Find the correct episode and choose Review release. Verify the version matches the package you watched.",
     "Approve it or request changes with a clear note. Approval leaves the website premiere for a separate confirmation."]},
   {page:"publishing",heading:"Publish on Tunnel Walk Media",intro:"Your website is the primary channel. You can keep a release exclusive to the site.",
-   tasks:["Select the approved episode in Publishing Center. Check the title before confirming public playback.",
-    "Choose Publish to website only when ready. Open Watch on Tunnel Walk Media and test playback.",
-    "For a website exclusive, stop here. Otherwise prepare the optional social drafts in Publishing Center."]},
+   tasks:["Select the approved episode. Choose Publish to website for immediate playback, or set a local date and time and confirm Schedule premiere.",
+    "Check the time zone. Reschedule or cancel before it goes live. The site checks every minute with the portal closed. Refresh release to verify playback.",
+    "For optional social posts, download edited drafts before leaving. Test the website link and post manually to Instagram, Threads or YouTube."]},
   {page:"channels",optional:true,heading:"Set up social channels",intro:"Channels is the owner’s connection screen for optional distribution on YouTube, Instagram and Threads.",
    tasks:["Check setup for the platform you want. If it needs a developer app, register the displayed callback and save the named secrets in Supabase.",
     "Connect the account when ready. Review and post your platform drafts separately. Website releases do not require a social login."]},
@@ -57,11 +57,12 @@ export function guideSteps(owner:boolean):Step[]{
  ];
 }
 export const updates:{page:TourPage;title:string;copy:string}[]=[
- {page:"voices",title:"Side-by-side voice auditions",copy:"Search beyond My Voices, compare two free samples and test a script line before assigning a recurring voice."},
+ {page:"voices",title:"Replay saved dialogue",copy:"Select your character and play a recent private audition for free. Try built-in voices in My Voices and check the new error details if a read fails."},
+ {page:"episodes",title:"Read the whole story",copy:"Choose Review story to compare the saved beats and complete script before you decide."},
+ {page:"publishing",title:"Schedule a website premiere",copy:"After release approval, confirm a local time, reschedule or cancel. The website can premiere with the portal closed. Social drafts are yours to post manually."},
  {page:"characters",title:"One place to manage voices",copy:"Character Design shows the assigned voice. Manage Voice takes you directly to that character’s auditions."},
  {page:"network",title:"Episode setup and casting",copy:"Write the synopsis and link speakers in Network Studio → Episodes before submitting the story."},
  {page:"assets",title:"Dialogue and animation",copy:"Time lines to the approved script, review takes and assemble your motion comic in the browser."},
- {page:"publishing",title:"Website premieres",copy:"Release an approved MP4 on Tunnel Walk Media. Share social drafts separately or keep it exclusive."},
  {page:"channels",title:"Optional connections",copy:"Check developer setup for YouTube, Instagram and Threads in Channels."}
 ];
 
@@ -69,11 +70,12 @@ export type Readiness={
  id:string;title:string;stage:string;version:number;script:boolean;
  characters:{name:string;art:boolean;voice:boolean}[];
  panels:number;approved:number;assets:number;master:boolean;selected:boolean;
+ premiere?:{run_at:string;paused:boolean};
  release:string|null;qa:string;blockers:string[];
 };
 export function defaultEpisode(episodes:Episode[]){
  return episodes.find(e=>["awaiting_release_approval","release_approved","awaiting_story_approval","story_approved"].includes(e.stage))
-  ??episodes.find(e=>["producing","qa"].includes(e.stage))
+  ??episodes.find(e=>["producing","qa","scheduled"].includes(e.stage))
   ??episodes.find(e=>["idea","writing"].includes(e.stage))
   ??episodes.find(e=>e.stage==="published")??episodes[0];
 }
@@ -81,12 +83,12 @@ type Next={page:TourPage;task:string};
 export function nextAction(r:Readiness):Next{
  switch(r.stage){
   case "idea":case "writing":return {page:"network",task:"Finish the synopsis and cast. Select Submit for story review and save the episode."};
-  case "awaiting_story_approval":return {page:"episodes",task:"Choose Review story. Check the synopsis and cast before approving or requesting changes."};
+  case "awaiting_story_approval":return {page:"episodes",task:"Choose Review story. Check character references and recurring voices, then compare the story beats with the script before deciding."};
   case "story_approved":return {page:"episodes",task:"The story is approved. Choose Authorize production to review the next decision."};
   case "awaiting_release_approval":return {page:"episodes",task:"Choose Review release and verify the final version before deciding."};
-  case "release_approved":return {page:"publishing",task:"Confirm public playback and choose Publish to website when you’re ready."};
+  case "release_approved":return {page:"publishing",task:"Choose a local premiere time or publish immediately. Confirm only when ready."};
   case "published":return {page:"publishing",task:"The episode is published. Test the website player. Social sharing is optional."};
-  case "scheduled":return {page:"publishing",task:"Check the release schedule and verify playback once the episode is public."};
+  case "scheduled":return {page:"publishing",task:r.premiere?.paused?"Premiere paused. Check access, QA, approval and the master in Publishing Center.":"Check the release schedule and verify playback once the episode is public."};
   case "archived":return {page:"episodes",task:"This episode is archived. Select an active episode to continue."};
   case "producing":case "qa":break;
   default:return {page:"episodes",task:"Check the episode status and resolve any hold before continuing."};

@@ -1,0 +1,13 @@
+.modal.editorial-review{max-width:800px;overscroll-behavior:contain}
+.editorial-review h3{font-size:18px;margin:24px 0 12px}
+.editorial-review .review-copy{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.8;color:#dbe7e4;background:#101b20;padding:18px;border:1px solid #304346;border-radius:10px}
+.premiere-plan{margin:20px 0;padding:18px;border:1px solid #35484b;border-radius:12px;background:#101b20}
+.premiere-plan input{color-scheme:dark;max-width:100%}
+.premiere-plan h3{margin:0 0 12px}
+.premiere-plan .pipeline-buttons{margin-top:16px}
+.premiere-plan button{white-space:normal}
+.premiere-plan p{line-height:1.5}
+.vs .saved-reads{margin:12px 0 20px}
+.vs .saved-reads audio{width:100%;max-width:100%}
+.vs .saved-reads button{margin:6px 0}
+.vs .saved-reads summary{cursor:pointer}

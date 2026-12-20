@@ -1,3 +1,4 @@
+import {PremierePlan} from "./PremierePlan";
 import {SocialKit} from "./SocialKit";
 import {supabase} from "./lib/supabase";
 import {useEffect,useState,useRef} from "react";
@@ -36,11 +37,13 @@ export default function PublishingStudio({episodes,initialEpisode=""}:{episodes:
  const [busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
  useEffect(()=>{if(!episodeId&&episodes.length)setEpisodeId(episodes.find(e=>e.title==="The Tryout")?.id??episodes[0].id)},[episodeId,episodes]);
  const request=useRef(0);
+ const [revision,reload]=useState(0);
  async function refresh(){
   const token=++request.current;
   if(!episodeId)return;
   try{
    const data=await workflow("GET",episodeId);if(token!==request.current)return;
+   reload(token);setConfirm(false);
    setCurrent(data.episode?{title:data.episode.title,stage:data.episode.stage,version:data.episode.version}:null);
    setAssets(data.artifacts??[]);setPkg(data.release??null);
    setCanEdit(Boolean(data.permissions?.editor));
@@ -179,8 +182,8 @@ export default function PublishingStudio({episodes,initialEpisode=""}:{episodes:
    <div className="pipeline-steps">
     <div><strong>A · QA</strong><p>Save the package and resolve every blocking QA check.</p></div>
     <div><strong>B · Authorize</strong><p>Request release approval, then approve it in Episode Studio.</p></div>
-    <div><strong>C · Website</strong><p>Release the approved master directly to the episode archive.</p></div>
-    <div><strong>D · Share</strong><p>Optionally share on Instagram, Threads or YouTube.</p></div>
+    <div><strong>C · Website</strong><p>Publish now or choose a local date and time.</p></div>
+    <div><strong>D · Share</strong><p>Review social drafts and post manually after the premiere.</p></div>
    </div>
    {editable&&pkg?.qa_status==="passed"&&<button className="primary pipeline-action"
     disabled={Boolean(busy)} onClick={requestReview}>Request explicit release approval</button>}
@@ -190,13 +193,17 @@ export default function PublishingStudio({episodes,initialEpisode=""}:{episodes:
     Release approved. Confirm the public website premiere below.</p>}
    {selectedMaster?.signed_url&&<a className="secondary pipeline-action pipeline-link"
     href={selectedMaster.signed_url} rel="noreferrer" target="_blank">Download approved final video</a>}
+   {current&&<PremierePlan key={episodeId+":"+revision} id={episodeId} title={current.title} stage={current.stage}
+     version={current.version} master={pkg?.master_artifact_id} editor={canEdit} busy={!!busy}
+     lock={setBusy} refresh={refresh} message={setNotice}/>}
    {current?.stage==="release_approved"&&canEdit&&<>
+    <h3>Publish immediately</h3>
     <label className="pipeline-checkbox"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/>Make the approved master for {current.title} publicly playable now.</label>
     <button className="primary" disabled={!confirm||Boolean(busy)||!pkg} onClick={publishSite}>Publish to website</button>
    </>}
    {current?.stage==="published"&&<p className="production-message"><a href={watchUrl} target="_blank" rel="noreferrer">Watch on Tunnel Walk Media</a></p>}
    {pkg?.published_url?.startsWith("https://www.youtube.com/")&&<a href={pkg.published_url} target="_blank" rel="noreferrer">YouTube release</a>}
   </section>
-  {episode&&current&&<SocialKit key={episodeId} episode={episode} url={watchUrl} live={current.stage==="published"} metadata={[form.title,form.description,form.tags].join("\n\n")}/>}
+  {episode&&current&&<SocialKit key={episodeId} episode={episode} url={watchUrl} live={current.stage==="published"} scheduled={current.stage==="scheduled"} metadata={[form.title,form.description,form.tags].join("\n\n")}/>}
  </div>;
 }
