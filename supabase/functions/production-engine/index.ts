@@ -12,10 +12,10 @@ type Kind = typeof kinds[number];
 const origins = Deno.env.get("SITE_ORIGIN")?.split(",").map(x => x.trim()) ?? [];
 const cors = (req: Request) => {
   const origin = req.headers.get("origin") ?? "";
-  const allowed = origins.includes(origin) || /^https:\/\/(?:[a-z0-9-]+--)?tunnel-walk-media\.netlify\.app$/.test(origin);
+  const allowed = origins.includes(origin) || /^https:\/\/(?:[a-z0-9-]+--)?tunnelwalkmedia\.netlify\.app$/.test(origin);
   return {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": allowed ? origin : "https://tunnel-walk-media.netlify.app",
+    "Access-Control-Allow-Origin": allowed ? origin : "https://tunnelwalkmedia.netlify.app",
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Vary": "Origin",

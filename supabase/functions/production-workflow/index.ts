@@ -20,10 +20,10 @@ const ext:Record<string,string>={"video/mp4":"mp4","video/webm":"webm",
  "image/webp":"webp","application/pdf":"pdf","text/plain":"txt"};
 function headers(req:Request){
  const origin=req.headers.get("origin")??"";
- const trusted=origin==="https://tunnel-walk-media.netlify.app"||
-  /^https:\/\/[a-z0-9-]+--tunnel-walk-media\.netlify\.app$/.test(origin);
+ const trusted=origin==="https://tunnelwalkmedia.netlify.app"||
+  /^https:\/\/[a-z0-9-]+--tunnelwalkmedia\.netlify\.app$/.test(origin);
  return {"Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin",
-  "Access-Control-Allow-Origin":trusted?origin:"https://tunnel-walk-media.netlify.app",
+  "Access-Control-Allow-Origin":trusted?origin:"https://tunnelwalkmedia.netlify.app",
   "Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info",
   "Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 }

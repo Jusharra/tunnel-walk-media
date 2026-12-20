@@ -1,5 +1,5 @@
 import {createClient} from "npm:@supabase/supabase-js@2.89.0";
-const origin="https://tunnel-walk-media.netlify.app";
+const origin="https://tunnelwalkmedia.netlify.app";
 const headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Cache-Control":"no-store"};
 const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{auth:{persistSession:false}});
 const providers=[

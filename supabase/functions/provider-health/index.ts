@@ -6,9 +6,9 @@ const anthropicKey=Deno.env.get("ANTHROPIC_API_KEY")??"";
 const supabase = createClient(url, roleKey, {auth:{persistSession:false,autoRefreshToken:false}});
 const headers=(req:Request)=> {
  const origin = req.headers.get("origin") || "";
- const ok = origin === "https://tunnel-walk-media.netlify.app" || /^https:\/\/[a-z0-9-]+--tunnel-walk-media\.netlify\.app$/.test(origin);
+ const ok = origin === "https://tunnelwalkmedia.netlify.app" || /^https:\/\/[a-z0-9-]+--tunnelwalkmedia\.netlify\.app$/.test(origin);
  return {"Content-Type":"application/json","Cache-Control":"no-store",
-   "Access-Control-Allow-Origin":ok?origin:"https://tunnel-walk-media.netlify.app",
+   "Access-Control-Allow-Origin":ok?origin:"https://tunnelwalkmedia.netlify.app",
    "Access-Control-Allow-Headers":"authorization,apikey,x-client-info,content-type",
    "Access-Control-Allow-Methods":"GET,OPTIONS","Vary":"Origin"};
 };

@@ -84,7 +84,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
    "Release review requested. Open Episode Studio and approve the release. Nothing has been uploaded.");
  }
  const episode=episodes.find(e=>e.id===episodeId);
- const watchUrl="https://tunnel-walk-media.netlify.app/watch/"+(episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?"the-tryout":episodeId);
+ const watchUrl="https://tunnelwalkmedia.netlify.app/watch/"+(episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?"the-tryout":episodeId);
  async function publishSite(){
   if(!supabase||!current||!pkg||!confirm||!canEdit)return;
   setBusy("website");setError("");setNotice("");

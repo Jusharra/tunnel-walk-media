@@ -1,6 +1,6 @@
 import {useState,useEffect,useRef} from "react";
 import {supabase} from "./lib/supabase";
-const origin="https://tunnel-walk-media.netlify.app";
+const origin="https://tunnelwalkmedia.netlify.app";
 const providers=[
  {id:"youtube",name:"YouTube",link:"https://console.cloud.google.com/apis/credentials",notes:"Enable YouTube Data API v3. Configure consent and create a Web application OAuth client.",scope:"https://www.googleapis.com/auth/youtube.upload"},
  {id:"instagram",name:"Instagram",link:"https://developers.facebook.com/apps/",notes:"Use Instagram Login with a professional Instagram account. Register this redirect under Instagram business login.",scope:"instagram_business_basic, instagram_business_content_publish"},

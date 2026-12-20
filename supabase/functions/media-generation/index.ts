@@ -8,10 +8,10 @@ const db=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:f
 const bucket="production-private";
 function cors(req:Request){
  const origin=req.headers.get("origin")??"";
- const valid=origin==="https://tunnel-walk-media.netlify.app"||
-  /^https:\/\/[a-z0-9-]+--tunnel-walk-media\.netlify\.app$/.test(origin);
+ const valid=origin==="https://tunnelwalkmedia.netlify.app"||
+  /^https:\/\/[a-z0-9-]+--tunnelwalkmedia\.netlify\.app$/.test(origin);
  return {"Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin",
-  "Access-Control-Allow-Origin":valid?origin:"https://tunnel-walk-media.netlify.app",
+  "Access-Control-Allow-Origin":valid?origin:"https://tunnelwalkmedia.netlify.app",
   "Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info",
   "Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 }

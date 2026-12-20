@@ -8,10 +8,10 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const clip=(v:unknown,n:number)=>typeof v==="string"?v.trim().slice(0,n):"";
 function cors(req:Request){
  const origin=req.headers.get("origin")??"";
- const allowed=origin==="https://tunnel-walk-media.netlify.app"||
- /^https:\/\/[a-z0-9-]+--tunnel-walk-media\.netlify\.app$/.test(origin);
+ const allowed=origin==="https://tunnelwalkmedia.netlify.app"||
+ /^https:\/\/[a-z0-9-]+--tunnelwalkmedia\.netlify\.app$/.test(origin);
  return {"Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin",
- "Access-Control-Allow-Origin":allowed?origin:"https://tunnel-walk-media.netlify.app",
+ "Access-Control-Allow-Origin":allowed?origin:"https://tunnelwalkmedia.netlify.app",
  "Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info",
  "Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 }
