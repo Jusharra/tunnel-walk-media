@@ -19,6 +19,27 @@ const captions=[
  "Keep Thirty-Four. Cut the rest."
 ];
 const totalSeconds=timeline.reduce((a,b)=>a+b,0);
+const minValidDuration=totalSeconds-2,maxValidDuration=totalSeconds+3;
+/** Detect MediaRecorder container/timestamp problems before a faulty draft can be saved. */
+function probeDuration(blob:Blob):Promise<number>{
+ return new Promise((resolve,reject)=>{
+  const url=URL.createObjectURL(blob),video=document.createElement("video");
+  let finished=false;
+  const timeout=window.setTimeout(()=>finish(Error("Video metadata could not be read; refusing an unverified render.")),12000);
+  function finish(result:number|Error){
+   if(finished)return;finished=true;clearTimeout(timeout);
+   video.removeAttribute("src");video.load();URL.revokeObjectURL(url);
+   if(result instanceof Error)reject(result);else resolve(result);
+  }
+  video.preload="metadata";
+  video.onloadedmetadata=()=>{const d=video.duration;
+   if(Number.isFinite(d)&&d>0)finish(d);
+   else finish(Error("Video duration is missing or invalid; this file cannot be approved."));
+  };
+  video.onerror=()=>finish(Error("Rendered video could not be decoded by this browser."));
+  video.src=url;
+ });
+}
 
 async function readPanels(episodeId:string){
  if(!supabase)throw Error("Production backend unavailable");
@@ -137,6 +158,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
  const [cinematicMotion,setCinematicMotion]=useState(true);
  const [recorded,setRecorded]=useState<Blob|null>(null);
  const [recordedType,setRecordedType]=useState<"mp4"|"webm">("mp4");
+ const [actualDuration,setActualDuration]=useState<number|null>(null);
  const [fileUrl,setFileUrl]=useState("");
  const canvasRef=useRef<HTMLCanvasElement>(null);
  useEffect(()=>{if(!episodeId&&episodes.length)
@@ -159,9 +181,11 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
  async function render(){
   const canvas=canvasRef.current;
   if(!canvas||!ready||!fmt)return;
-  setBusy("render");setError("");setNotice("");setProgress(0);
+  setBusy("render");setError("");setNotice("");setProgress(0);setActualDuration(null);
+  setRecorded(null);setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return ""});
   let cleanup=()=>{};let audio:AudioContext|null=null;let recorder:MediaRecorder|null=null;
   let stream:MediaStream|null=null;let imageStream:MediaStream|null=null;let tick=0;
+  let deadlineTimer:number|undefined;
   try{
    const loaded=await fetchImages(current,episodeId);cleanup=loaded.cleanup;
    canvas.width=resolution==="full"?1080:720;
@@ -211,38 +235,57 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
     };
    });
    const begin=performance.now();
-   recorder.start(1000);
+   // Recording one contiguous clip avoids fragmented MP4 timeslice timestamp anomalies.
+   recorder.start();
    const origin=audio.currentTime+.08;
    if(soundEffectsOn)scheduleSceneSounds(audio,soundBus,origin);
    const placements=scheduleVoiceAudio(audio,voiceBus,decoded,origin);
    await new Promise<void>((resolve,reject)=>{
+    let settled=false;
+    const complete=()=>{if(settled)return;settled=true;resolve()};
+    const fail=(error:Error)=>{if(settled)return;settled=true;reject(error)};
+    // Independent 50-second cutoff even if painting stalls or the tab gets throttled.
+    deadlineTimer=window.setTimeout(complete,totalSeconds*1000);
     const frame=(now:number)=>{
-     if(document.visibilityState!=="visible"){reject(Error("Keep this browser tab visible during recording; recording was interrupted."));return}
+     if(settled)return;
+     if(document.visibilityState!=="visible"){
+      fail(Error("Keep this tab visible: the recording was interrupted before 50 seconds."));return;
+     }
      const t=Math.min(totalSeconds,(now-begin)/1000);
      renderFrame(canvas,loaded.images,t,captionsOn,cinematicMotion);
      setProgress(Math.round(100*t/totalSeconds));
-     if(t>=totalSeconds){resolve();return}
+     if(t>=totalSeconds){complete();return}
      tick=requestAnimationFrame(frame);
     };
     tick=requestAnimationFrame(frame);
    });
-   recorder.stop();
+   if(deadlineTimer!==undefined){window.clearTimeout(deadlineTimer);deadlineTimer=undefined}
+   cancelAnimationFrame(tick);
+   // Stop recording as soon as the timeline ends; do not extend or loop final frames.
+   if(recorder.state==="recording")recorder.stop();
    const blob=await finished;
+   const duration=await probeDuration(blob);
+   setActualDuration(duration);
+   if(duration<minValidDuration||duration>maxValidDuration)
+    throw Error("The browser encoded a "+duration.toFixed(1)+"-second file instead of "+totalSeconds+
+     " seconds. This incorrect draft was blocked from saving. Try the 720×1280 preview encoder, "+
+     "or report the browser version so we can replace its video encoder.");
    setRecorded(blob);setRecordedType(fmt.extension);
    setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return URL.createObjectURL(blob)});
    const overlap=placements.some((p,i)=>i>0&&p.at<placements[i-1].at+placements[i-1].duration-.02);
-   setNotice("Original-voice mix ready with "+decoded.length+" approved character line(s) at their exact original speed and pitch. Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
+   setNotice("Verified "+duration.toFixed(1)+"-second render. Original-voice mix ready with "+decoded.length+" approved character line(s) at their exact original speed and pitch. Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
   }catch(e){
    if(recorder?.state==="recording")recorder.stop();
    setError(e instanceof Error?e.message:String(e));
   }finally{
+   if(deadlineTimer!==undefined)window.clearTimeout(deadlineTimer);
    cancelAnimationFrame(tick);stream?.getTracks().forEach(t=>t.stop());
    imageStream?.getTracks().forEach(t=>t.stop());
    if(audio)await audio.close();cleanup();setBusy("");
   }
  }
  async function save(){
-  if(!recorded||!episodeId||!supabase)return;
+  if(!recorded||!episodeId||!supabase||actualDuration===null||actualDuration<minValidDuration||actualDuration>maxValidDuration)return;
   setBusy("upload");setError("");setNotice("");
   try{
    const mime=recordedType==="mp4"?"video/mp4":"video/webm";
@@ -316,7 +359,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
   {recorded&&fileUrl&&<div style={{marginTop:20}}>
    <h3>Review before private upload</h3>
    <video src={fileUrl} controls playsInline preload="metadata" style={{width:"min(100%,330px)",maxHeight:600,borderRadius:10}}/>
-   <p className="muted">Format: {recordedType.toUpperCase()} · {(recorded.size/1024/1024).toFixed(1)} MB. The render is a draft; do not attest that dialogue or audio QA passed unless you have independently verified them.</p>
+   <p className="muted">Verified runtime: <strong>{actualDuration?.toFixed(1)} seconds</strong> · Format: {recordedType.toUpperCase()} · {(recorded.size/1024/1024).toFixed(1)} MB. Only videos within 48–53 seconds can be saved. Review dialogue and audio before approval.</p>
    <button className="primary" disabled={!!busy} onClick={()=>void save()}>
     {busy==="upload"?"Saving private video…":"Save draft to Assets & Animation"}
    </button>
