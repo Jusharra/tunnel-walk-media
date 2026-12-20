@@ -1,4 +1,5 @@
-import VoicePicker from "./VoicePicker";
+import type {Assignment} from "./VoicePicker";
+import {AudioLines} from "lucide-react";
 import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 
@@ -53,6 +54,34 @@ function base64Image(file:File):Promise<string>{
   return btoa(binary);
  });
 }
+function AssignedVoice({person,canManage,keepDraft}:{person:string;canManage:boolean;keepDraft:boolean}){
+ const [label,setLabel]=useState("Loading…");
+ useEffect(()=>{
+  let current=0;
+  async function refresh(){
+   const request=++current;
+   try{
+    if(!supabase)throw Error();
+    const {data,error}=await supabase.functions.invoke<{saved:Assignment|null}>("voice-production",{
+     body:{action:"casting",entity_id:person}
+    });
+    if(error||!data||!("saved" in data))throw Error();
+    if(request===current)setLabel(data.saved?.name??"Not assigned");
+   }catch{
+    if(request===current)setLabel("Unable to load voice");
+   }
+  }
+  void refresh();
+  window.addEventListener("focus",refresh);
+  return ()=>{current++;window.removeEventListener("focus",refresh)};
+ },[person]);
+ return <div className="character-voice">
+  <div><span className="eyebrow">Assigned voice</span><strong role="status">{label}</strong></div>
+  {canManage&&<a className="secondary" href={"/admin/voices?character="+encodeURIComponent(person)}
+   target={keepDraft?"_blank":undefined} rel="noopener"><AudioLines size={16} aria-hidden="true"/>Manage Voice</a>}
+ </div>;
+}
+
 export default function CharacterDesignStudio(){
  const [characters,setCharacters]=useState<Character[]>([]);
  const [designs,setDesigns]=useState<Design[]>([]);
@@ -199,10 +228,11 @@ export default function CharacterDesignStudio(){
     <select data-tour="character-selector" id="character-select" disabled={!!busy} value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
      {characters.map(c=><option key={c.id} value={c.id}>{c.name} · {ws?.series.find(u=>u.id===c.universe_id)?.title}</option>)}
     </select>
-    {character&&<VoicePicker key={character.id} person={character.id} name={character.name}/>}
     {character?<><h2 className="character-heading">{character.name}</h2>
      <p className="muted">{character.role||"Fictional character"} · Canon v{character.canonical_version}</p>
      <p className="muted">Official visual reference: <strong>{approved?"Approved v"+approved.design_version:"Not yet approved"}</strong></p>
+     <AssignedVoice key={character.id} person={character.id} canManage={!!settings?.can_edit}
+      keepDraft={isDirty||!!(direction||profileNote||reviewNote||uploadFile||busy)}/>
      {character.metadata?.visual_reference_needs_revalidation===true&&<div className="error-box">Character canon changed; the prior visual approval was archived. Create and approve a fresh reference sheet to restore visual continuity.</div>}
      <label className="field-label" htmlFor="character-look">CANONICAL APPEARANCE</label>
      <textarea id="character-look" value={look} onChange={e=>setLook(e.target.value)}
