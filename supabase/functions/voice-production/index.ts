@@ -1,12 +1,12 @@
 import {createClient} from "npm:@supabase/supabase-js@2.89.0";
 const db=createClient(Deno.env.get("SUPABASE_URL")??"",Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",{auth:{persistSession:false,autoRefreshToken:false}});
-const key=Deno.env.get("OPENAI_API_KEY")??"";
-const model=Deno.env.get("TUNNEL_WALK_TTS_MODEL")??"gpt-4o-mini-tts";
+const key=Deno.env.get("ELEVENLABS_API_KEY")?.trim();
+const model="eleven_multilingual_v2";
 const bucket="production-private";
 const pilot="b9f1e123-31db-443a-a6a7-e8101bd1aae3";
 const uid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Cue={key:string;who:string;text:string;at:number;voice:string;direction:string};
-const cues:Cue[]=[
+const original:Cue[]=[
  {key:"marcus_dock",who:"Marcus Reed",text:"Don't sit down. If you sit down, you don't stand back up.",at:5.4,voice:"cedar",direction:"Deep male voice, Black American character, late twenties, quiet and exhausted but determined. Understated grit, emotionally restrained, natural speech."},
  {key:"prospect_one",who:"Prospect 1",text:"Who invited unc?",at:13.6,voice:"echo",direction:"Young cocky male athlete, mocking sideline banter, short and conversational."},
  {key:"prospect_two",who:"Prospect 2",text:"Bro smells like cardboard.",at:16.0,voice:"ash",direction:"Young arrogant male football prospect, amused and taunting, quick delivery."},
@@ -20,56 +20,149 @@ const cues:Cue[]=[
 function headers(req:Request){const o=req.headers.get("origin")??"";const ok=o==="https://tunnel-walk-media.netlify.app"||/^https:\/\/[a-z0-9-]+--tunnel-walk-media\.netlify\.app$/.test(o);return {"Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin","Access-Control-Allow-Origin":ok?o:"https://tunnel-walk-media.netlify.app","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};}
 function send(req:Request,body:unknown,status=200){return new Response(JSON.stringify(body),{status,headers:headers(req)})}
 async function who(req:Request){const token=/^Bearer\s+(.+)$/i.exec(req.headers.get("authorization")??"")?.[1];if(!token)return null;const {data,error}=await db.auth.getUser(token);if(error||!data.user)return null;const {data:member}=await db.from("admin_members").select("role").eq("user_id",data.user.id).maybeSingle();return member?{id:data.user.id,role:String(member.role)}:null;}
-async function approvedPilot(id:string){if(id!==pilot||!uid.test(id))throw Error("Voice pilot is limited to Episode 1");const {data:ep,error}=await db.from("episodes").select("id,content_version,stage,script").eq("id",id).single();if(error||!ep||!["producing","qa"].includes(ep.stage))throw Error("Episode is not in production");const {data:sr}=await db.from("script_reviews").select("id").eq("episode_id",id).eq("decision","approved").eq("reviewed_script",ep.script).limit(1);if(!sr?.length)throw Error("Approved locked screenplay required");return ep;}
-async function records(id:string){const {data,error}=await db.from("media_assets").select("id,status,storage_path,provenance,asset_version,created_at").eq("episode_id",id).eq("kind","audio").order("created_at",{ascending:false}).limit(80);if(error)throw Error("Could not load voice library");return (data??[]).filter(x=>x.provenance?.source==="tunnel_voice");}
+async function screenplay(id:string){if(!uid.test(id))throw Error("Invalid episode");const {data:ep,error}=await db.from("episodes").select("id,content_version,stage,script").eq("id",id).single();if(error||!ep)throw Error("Episode unavailable");if(ep.stage==="published")return ep;if(!["producing","qa"].includes(ep.stage))throw Error("Complete story and production approval, then approve the script in Production Engine.");const {data:sr}=await db.from("script_reviews").select("id").eq("episode_id",id).eq("decision","approved").eq("reviewed_script",ep.script).limit(1);if(!sr?.length)throw Error("Approved locked screenplay required");return ep;}
+async function records(id:string){const {data,error}=await db.from("media_assets").select("id,status,storage_path,provenance,asset_version,created_at").eq("episode_id",id).eq("kind","audio").order("created_at",{ascending:false}).limit(1000);if(error)throw Error("Could not load voice library");return (data??[]).filter(x=>x.provenance?.source==="tunnel_voice");}
+
+type Cast={provider:"elevenlabs"|"actor";id:string;name:string};
+type Speaker={id:string;name:string;cast:Cast|null};
+type Line=Cue&{speaker?:string;cast?:Cast|null};
+const voiceId=/^[a-zA-Z0-9_-]{5,120}$/;
+const castKey=(id:string)=>"twm_voice_"+id;
+const modelUrl="https://api.elevenlabs.io";
+function validTake(a:any,cue:Line,version:number){
+ const p=a.provenance;
+ return a.asset_version===version&&cue.key===p?.cue_key&&
+  (!cue.speaker||!!cue.cast&&cue.speaker===p.entity_id&&cue.cast.id===p.voice_id&&p.line===cue.text);
+}
+async function provider(path:string,body?:unknown){
+ if(!key)throw Error("Add ELEVENLABS_API_KEY to Supabase Edge Function Secrets first.");
+ const res=await fetch(modelUrl+path,{method:body?"POST":"GET",headers:{"xi-api-key":key,"Content-Type":"application/json"},
+  body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(65000)});
+ if(!res.ok)throw Error("ElevenLabs HTTP "+res.status+". Check the key, voice access and remaining credits. No automatic retry.");
+ return res;
+}
+function view(v:any){
+ return {id:v.voice_id,name:String(v.name||"Unnamed voice").slice(0,120),category:v.category,
+   preview:typeof v.preview_url==="string"&&v.preview_url.startsWith("https://")?v.preview_url:null};
+}
+async function casting(ids:string[]){
+ if(!ids.length)return [];
+ const {data,error}=await db.from("app_settings").select("key,value").in("key",ids.map(castKey));
+ if(error)throw Error("Unable to load character voice choices");
+ return data??[];
+}
+async function speakers(ep:string){
+ const {data,error}=await db.from("episode_entities").select("world_entities!inner(id,name,kind)").eq("episode_id",ep).eq("world_entities.kind","character");
+ if(error)throw Error("Could not read episode cast");
+ const people=(data??[]).map((row:any)=>row.world_entities);
+ const assignments=await casting(people.map(p=>p.id));
+ return people.map(p=>({id:p.id,name:p.name,cast:assignments.find(row=>row.key===castKey(p.id))?.value??null})) as Speaker[];
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:headers(req)});
  try{
-  const user=await who(req);if(!user)return send(req,{error:"Authorized admin session required"},403);
-  const editor=["owner","editor"].includes(user.role),producer=editor||user.role==="producer";
-  const input=req.method==="POST"?await req.json().catch(()=>({})):{} as Record<string,unknown>;
+  const user=await who(req);if(!user)return send(req,{error:"Sign in as staff"},403);
+  const owner=user.role==="owner",editor=owner||user.role==="editor",producer=editor||user.role==="producer";
+  const input=req.method==="POST"?await req.json():{};
+  const action=String(input.action??"");
+  if(["casting","voices","assign"].includes(action)){
+   const entity=String(input.entity_id??"");
+   if(!uid.test(entity))return send(req,{error:"Select a character"},400);
+   const {data:character}=await db.from("world_entities").select("id").eq("id",entity).eq("kind","character").single();
+   if(!character)return send(req,{error:"Character not found"},404);
+   const saved=(await casting([entity]))[0]?.value??null;
+   if(action==="casting")return send(req,{saved,configured:!!key,can_edit:editor});
+   if(!editor)return send(req,{error:"Editor permission required"},403);
+   if(action==="voices"){
+    const q=new URLSearchParams({page_size:"20",search:String(input.search??"").trim().slice(0,100)});
+    if(input.next)q.set("next_page_token",String(input.next).slice(0,800));
+    const library=await (await provider("/v2/voices?"+q)).json();
+    return send(req,{voices:library.voices.map(view),next:library.has_more?library.next_page_token:null});
+   }
+   if(input.confirm_rights!==true||input.previous!==(saved?.id??""))return send(req,{error:"Confirm voice rights and refresh the current assignment."},409);
+   let cast:Cast;
+   if(input.provider==="actor"){
+    const name=String(input.name??"").trim().slice(0,100);
+    if(!name)return send(req,{error:"Actor name required"},400);
+    cast={provider:"actor",name,id:crypto.randomUUID()};
+   }else{
+    if(!voiceId.test(input.id))return send(req,{error:"Choose a voice"},400);
+    const voice=view(await (await provider("/v1/voices/"+input.id)).json());
+    if(voice.id!==input.id)throw Error("Unable to verify this voice");
+    cast={provider:"elevenlabs",id:voice.id,name:voice.name};
+   }
+   const {error}=await db.from("app_settings").upsert({key:castKey(entity),value:cast,updated_at:new Date().toISOString()});
+   if(error)throw Error("Voice assignment failed");
+   await db.from("workflow_events").insert({event_type:"character_voice_assigned",detail:{actor:user.id,entity,cast,previous:saved,rights_confirmed:true}});
+   return send(req,{saved:cast});
+  }
   const id=req.method==="GET"?new URL(req.url).searchParams.get("episode_id")??"":String(input.episode_id??"");
-  const ep=await approvedPilot(id);
+  const ep=await screenplay(id);
+  const frozen=ep.stage==="published";
+  const cast=await speakers(id);
+  const prefix="twm-line:"+id+":"+ep.content_version+":";
+  const {data:lines,error:lineErr}=await db.from("app_settings").select("value").like("key",prefix+"%");
+  if(lineErr)throw Error("Dialogue unavailable");
+  const cues:Line[]=id===pilot?original:(lines??[]).map(({value})=>{
+   const speaker=cast.find(s=>s.id===value.speaker);
+   return {...value,who:speaker?.name??"Missing speaker",cast:speaker?.cast??null,voice:speaker?.cast?.name??"Choose a voice"};
+  }).sort((a,b)=>a.at-b.at);
+  const all=await records(id);
+  const assets=all.filter(a=>cues.some(c=>validTake(a,c,ep.content_version)));
   if(req.method==="GET"){
-   const assets=await records(id);
    const decorated=await Promise.all(assets.map(async a=>{
     const {data}=await db.storage.from(bucket).createSignedUrl(a.storage_path,600);
-    return {id:a.id,status:a.status,cue_key:a.provenance?.cue_key,voice:a.provenance?.voice,model:a.provenance?.model,created_at:a.created_at,asset_version:a.asset_version,signed_url:data?.signedUrl??null};
+    return {id:a.id,status:a.status,cue_key:a.provenance.cue_key,voice:a.provenance.voice,model:a.provenance.model,created_at:a.created_at,asset_version:a.asset_version,signed_url:data?.signedUrl??null};
    }));
-   return send(req,{cues,assets:decorated,can_generate:producer&&Boolean(key),can_approve:editor,model,disclosure:"AI-generated voices. The legacy Speech API model is scheduled for retirement January 6, 2027; migrate to Realtime voice generation before that date. Every Generate request is separately billable."});
+   return send(req,{cues,assets:decorated,cast,version:ep.content_version,script:ep.script,frozen,can_generate:!frozen&&owner&&!!key,
+    can_approve:!frozen&&editor,can_record:!frozen&&producer,model,disclosure:frozen?"Published dialogue is read-only.":"Only approved takes for the current script and voice assignment enter the mix."});
   }
-  if(req.method!=="POST")return send(req,{error:"Method not allowed"},405);
-  if(!producer)return send(req,{error:"Production role required"},403);
-  const action=String(input.action??"");
+  if(req.method!=="POST"||!producer||frozen||id===pilot)return send(req,{error:"Read-only voice library"},403);
+  if(input.version!==ep.content_version)return send(req,{error:"Script changed. Refresh dialogue."},409);
+  if(action==="cue"){
+   const text=String(input.text??"").trim(),at=Number(input.at);
+   const actor=cast.find(c=>c.id===input.speaker);
+   if(!editor||!actor||!text||text.length>450||!String(ep.script).includes(text)||!Number.isFinite(at)||at<0||at>=50)
+    return send(req,{error:"Choose a cast member, an exact line of the approved script (max 450 characters) and a time under 50 seconds."},400);
+   const existing=cues.find(c=>c.key===input.cue_key);
+   if(existing&&(existing.speaker!==actor.id||existing.text!==text))return send(req,{error:"Only the time may change for an existing line."},409);
+   const cueKey=existing?.key??crypto.randomUUID();
+   if(cues.some(c=>c.at===at&&c.key!==cueKey))return send(req,{error:"Another line starts at that time."},409);
+   const {error}=await db.from("app_settings").upsert({key:prefix+cueKey,value:{key:cueKey,speaker:actor.id,text,at},updated_at:new Date().toISOString()});
+   if(error)throw Error("Could not save the dialogue timing");
+   return send(req,{saved:true});
+  }
+
   if(action==="review"){
-   if(!editor)return send(req,{error:"Owner/editor approval required"},403);
-   const aid=String(input.asset_id??""),decision=String(input.decision??"");
-   if(!uid.test(aid)||!["approved","rejected"].includes(decision))return send(req,{error:"Invalid voice review"},400);
-   const {data:asset}=await db.from("media_assets").select("*").eq("id",aid).eq("episode_id",id).eq("kind","audio").single();
-   if(!asset||asset.status!=="review"||asset.provenance?.source!=="tunnel_voice"||asset.asset_version!==ep.content_version)return send(req,{error:"Voice asset not eligible for review"},409);
-   const {data:updated,error}=await db.from("media_assets").update({status:decision}).eq("id",aid).eq("status","review").select("id").maybeSingle();
-   if(error||!updated)throw Error("Review could not be recorded");
-   await db.from("workflow_events").insert({episode_id:id,event_type:"voice_asset_reviewed",detail:{actor:user.id,asset_id:aid,decision,cue_key:asset.provenance.cue_key}});
-   return send(req,{decision,asset_id:aid});
+   const a=assets.find(a=>a.id===input.asset_id);
+   if(!editor||!a||a.status!=="review"||!["approved","rejected"].includes(input.decision))return send(req,{error:"Refresh and select an eligible take"},409);
+   const {data:updated,error}=await db.from("media_assets").update({status:input.decision}).eq("id",a.id).eq("status","review").select("id").single();
+   if(error||!updated)throw Error("Review failed");
+   await db.from("workflow_events").insert({episode_id:id,event_type:"voice_asset_reviewed",detail:{actor:user.id,asset_id:a.id,decision:input.decision,cue_key:a.provenance.cue_key}});
+   return send(req,{saved:true});
   }
+  const cue=cues.find(c=>c.key===input.cue_key);
+  if(!cue?.cast||cue.cast.id!==input.voice_id||!String(ep.script).includes(cue.text))return send(req,{error:"Voice or script changed. Refresh before making a take."},409);
+  if(action==="init_recording"||action==="complete_recording"){
+   if(cue.cast.provider!=="actor")return send(req,{error:"Assign a recording actor first"},409);
   if(action==="init_recording"){
-   const cue=cues.find(c=>c.key===input.cue_key);
+
    const mime=String(input.mime_type??"");
    const size=Number(input.size_bytes);
    if(!cue||!["audio/webm","audio/ogg"].includes(mime)||!Number.isSafeInteger(size)||size<512||size>5000000)
     return send(req,{error:"Supported recordings are WebM/OGG under 5 MB"},400);
    const assetId=crypto.randomUUID();
-   const path=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.key+"/"+assetId+(mime==="audio/ogg"?".ogg":".webm");
+   const path=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.cast.id+"/"+cue.key+"/"+assetId+(mime==="audio/ogg"?".ogg":".webm");
    const {data:token,error}=await db.storage.from(bucket).createSignedUploadUrl(path);
    if(error||!token?.token)throw Error("Could not initialize private voice recording");
    return send(req,{upload:{id:assetId,path,token:token.token,mime_type:mime,size_bytes:size}},201);
   }
   if(action==="complete_recording"){
-   const path=String(input.path??""),size=Number(input.size_bytes),cue=cues.find(c=>c.key===input.cue_key);
+   const path=String(input.path??""),size=Number(input.size_bytes);
    const mimetype=String(input.mime_type??"");
    if(!cue||!["audio/webm","audio/ogg"].includes(mimetype)||!Number.isSafeInteger(size)||size<512||size>5000000)
     return send(req,{error:"Invalid recorded voice metadata"},400);
-   const prefix=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.key+"/";
+   const prefix=id+"/voice/recorded-v"+ep.content_version+"/"+user.id+"/"+cue.cast.id+"/"+cue.key+"/";
    if(!path.startsWith(prefix)||!/^[-0-9a-f]+\.(webm|ogg)$/.test(path.slice(prefix.length)))
     return send(req,{error:"Invalid recorded voice upload path"},403);
    if((mimetype==="audio/webm"&&!path.endsWith(".webm"))||(mimetype==="audio/ogg"&&!path.endsWith(".ogg")))
@@ -84,30 +177,44 @@ Deno.serve(async req=>{
    const {data:prior}=await db.from("media_assets").select("id").eq("storage_path",path).limit(1);
    if(prior?.length)return send(req,{error:"Recording is already registered"},409);
    const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,asset_version:ep.content_version,status:"review",
-    provenance:{source:"tunnel_voice",method:"browser_microphone",cue_key:cue.key,voice:"owner_recording",script_version:ep.content_version,ai_generated:false,paid_ai:false,created_by:user.id,editorial_review_required:true}})
+    provenance:{source:"tunnel_voice",method:"browser_microphone",cue_key:cue.key,voice:cue.cast.name,entity_id:cue.speaker,voice_id:cue.cast.id,line:cue.text,script_version:ep.content_version,ai_generated:false,paid_ai:false,created_by:user.id,editorial_review_required:true}})
     .select("id").single();
    if(error||!asset)throw Error("Voice recording could not be registered");
    await db.from("workflow_events").insert({episode_id:id,event_type:"browser_voice_recorded",detail:{actor:user.id,cue_key:cue.key,asset_id:asset.id,paid:false}});
    return send(req,{asset_id:asset.id,status:"review"},201);
   }
-  if(action!=="generate")return send(req,{error:"Unknown voice action"},400);
-  if(input.confirm_paid_request!==true)return send(req,{error:"Explicit paid generation authorization required"},409);
-  if(!key)return send(req,{error:"Voice generation provider is not configured"},409);
-  if(!["gpt-4o-mini-tts"].includes(model))return send(req,{error:"Configured speech model not supported by this adapter"},409);
-  const cue=cues.find(c=>c.key===input.cue_key);if(!cue)return send(req,{error:"Unknown canonical dialogue cue"},400);
-  if(!String(ep.script).includes(cue.text))return send(req,{error:"Dialogue differs from locked screenplay"},409);
-  const existing=await records(id);const paid=existing.filter(x=>x.provenance?.paid_ai===true);const thisCue=paid.filter(x=>x.provenance?.cue_key===cue.key);
-  if(paid.length>=18||thisCue.length>=2)return send(req,{error:"Voice pilot limit reached; no API request made"},409);
-  const response=await fetch("https://api.openai.com/v1/audio/speech",{method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({model,voice:cue.voice,input:cue.text,instructions:cue.direction,response_format:"mp3",speed:1.12}),signal:AbortSignal.timeout(45000)});
-  if(!response.ok)return send(req,{error:"Voice provider returned HTTP "+response.status+". No automatic retry."},502);
-  const audio=new Uint8Array(await response.arrayBuffer());
-  if(audio.length<512||audio.length>4000000)throw Error("Invalid provider audio file");
-  const path=id+"/voice/episode-v"+ep.content_version+"/"+cue.key+"/"+crypto.randomUUID()+".mp3";
-  const {error:upError}=await db.storage.from(bucket).upload(path,audio,{contentType:"audio/mpeg",upsert:false});
-  if(upError)throw Error("Voice generated but storage failed. Do not retry without checking the library.");
-  const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,asset_version:ep.content_version,status:"review",provenance:{source:"tunnel_voice",method:"api_speech",cue_key:cue.key,voice:cue.voice,model,script_version:ep.content_version,ai_generated:true,paid_ai:true,created_by:user.id,editorial_review_required:true}}).select("id").single();
-  if(error||!asset)throw Error("Voice created but asset registration failed. Do not retry.");
-  await db.from("workflow_events").insert({episode_id:id,event_type:"voice_ai_generated",detail:{actor:user.id,cue_key:cue.key,asset_id:asset.id,model,paid:true}});
-  return send(req,{asset_id:asset.id,status:"review"},201);
+
+  }
+  if(action!=="generate"||!owner||input.confirm_paid_request!==true||cue.cast.provider!=="elevenlabs"||!key)
+   return send(req,{error:"Owner confirmation and an ElevenLabs voice are required."},403);
+  const paid=all.filter(a=>a.provenance?.paid_ai&&a.asset_version===ep.content_version);
+  const takes=paid.filter(a=>a.provenance.cue_key===cue.key&&a.provenance.voice_id===cue.cast?.id);
+  if(takes.length!==input.attempt||takes.length>=2||paid.length>=18)
+   return send(req,{error:"Refresh the library. Limit of two takes per voice per line and 18 per script version."},409);
+  const lock="twm-voice-request:"+id+":"+ep.content_version+":"+paid.length;
+  const {error:busy}=await db.from("app_settings").insert({key:lock,value:{started:Date.now(),actor:user.id,cue:cue.key}});
+  if(busy)return send(req,{error:"Another request is in progress or needs review. Refresh before retrying."},409);
+  let received=false;
+  try{
+   const response=await provider("/v1/text-to-speech/"+cue.cast.id+"?output_format=mp3_44100_128",{
+    model_id:model,text:cue.text,voice_settings:{stability:0.48,similarity_boost:0.82,use_speaker_boost:true}
+   });
+   received=true;
+   const audio=new Uint8Array(await response.arrayBuffer());
+   if(audio.length<512||audio.length>5000000)throw Error("Unexpected audio length. Check ElevenLabs history before retrying.");
+   const path=id+"/voice/episode-v"+ep.content_version+"/"+cue.key+"/"+crypto.randomUUID()+".mp3";
+   const {error:upError}=await db.storage.from(bucket).upload(path,audio,{contentType:"audio/mpeg",upsert:false});
+   if(upError)throw Error("Generated audio could not be saved. Check ElevenLabs history before retrying.");
+   const {data:asset,error}=await db.from("media_assets").insert({episode_id:id,kind:"audio",storage_bucket:bucket,storage_path:path,
+    asset_version:ep.content_version,status:"review",provenance:{source:"tunnel_voice",method:"elevenlabs",cue_key:cue.key,
+    entity_id:cue.speaker,voice_id:cue.cast.id,voice:cue.cast.name,line:cue.text,model,script_version:ep.content_version,
+    ai_generated:true,paid_ai:true,created_by:user.id,editorial_review_required:true}}).select("id").single();
+   if(error||!asset)throw Error("Audio saved but registration failed. Do not regenerate.");
+   await db.from("workflow_events").insert({episode_id:id,event_type:"voice_ai_generated",detail:{actor:user.id,cue_key:cue.key,asset_id:asset.id,model,paid:true}});
+   return send(req,{asset_id:asset.id,status:"review"},201);
+  }catch(e){
+   if(!received)await db.from("app_settings").delete().eq("key",lock);
+   throw e;
+  }
  }catch(e){return send(req,{error:e instanceof Error?e.message:"Voice production failed"},500)}
 });

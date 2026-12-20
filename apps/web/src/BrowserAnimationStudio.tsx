@@ -58,7 +58,7 @@ function wrapped(ctx:CanvasRenderingContext2D,s:string,x:number,y:number,maxWidt
  if(line)lines.push(line);
  lines.slice(0,4).forEach((l,i)=>ctx.fillText(l,x,y+i*lineHeight));
 }
-function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:number,showCaptions:boolean,cinematic:boolean){
+function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:number,showCaptions:boolean,cinematic:boolean,episodeTitle:string,mixCaptions:string[],dialogue?:string){
  const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");
  const w=canvas.width,h=canvas.height;
  let start=0,idx=0;
@@ -93,11 +93,11 @@ function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:
  const v=ctx.createLinearGradient(0,h*.56,0,h);v.addColorStop(0,"rgba(0,0,0,0)");
  v.addColorStop(1,"rgba(0,0,0,.91)");ctx.fillStyle=v;ctx.fillRect(0,h*.56,w,h*.44);
  ctx.textAlign="left";ctx.fillStyle="#ffad52";ctx.font="bold "+Math.round(w*.024)+"px system-ui";
- ctx.fillText("TUNNEL WALK  /  THE TRYOUT",w*.055,h*.075);
+ ctx.fillText("TUNNEL WALK  /  "+episodeTitle.toUpperCase().slice(0,48),w*.055,h*.075);
  ctx.fillStyle="#ffffff";ctx.font="700 "+Math.round(w*.046)+"px system-ui";
  ctx.fillText("0"+(idx+1)+"  /  06",w*.055,h*.84);
  ctx.font="600 "+Math.round(w*.033)+"px system-ui";
- if(showCaptions)wrapped(ctx,captions[idx],w*.055,h*.89,w*.89,w*.047);
+ if(showCaptions)wrapped(ctx,dialogue??mixCaptions[idx]??"",w*.055,h*.89,w*.89,w*.047);
  ctx.fillStyle="#ffad52";ctx.fillRect(w*.055,h*.957,w*.89*(seconds/totalSeconds),Math.max(3,w*.006));
 }
 async function fetchImages(shots:Panel[],episodeId:string){
@@ -162,14 +162,14 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
  const [fileUrl,setFileUrl]=useState("");
  const canvasRef=useRef<HTMLCanvasElement>(null);
  useEffect(()=>{if(!episodeId&&episodes.length)
-  setEpisodeId(episodes.find(e=>e.title==="The Tryout")?.id??episodes[0].id)},[episodes,episodeId]);
+  setEpisodeId(episodes.find(e=>e.stage==="producing"||e.stage==="qa")?.id??episodes[0].id)},[episodes,episodeId]);
  useEffect(()=>{if(!episodeId)return;let canceled=false;setPanels([]);setError("");
   void readPanels(episodeId).then(s=>{if(!canceled)setPanels(s)}).catch(e=>{if(!canceled)setError(String(e))});
   return()=>{canceled=true};
  },[episodeId]);
  useEffect(()=>()=>{if(fileUrl)URL.revokeObjectURL(fileUrl)},[fileUrl]);
  const episode=episodes.find(e=>e.id===episodeId);
- const current=panels.filter(s=>s.episode_version===episode?.content_version);
+ const current=panels.filter(s=>s.episode_id===episodeId&&s.episode_version===episode?.content_version);
  const ready=current.length===6&&current.every((s,i)=>s.status==="approved"&&s.shot_number===i+1&&!!s.signed_url);
  const fmt=supportedFormat();
  async function refresh(){
@@ -190,7 +190,9 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const loaded=await fetchImages(current,episodeId);cleanup=loaded.cleanup;
    canvas.width=resolution==="full"?1080:720;
    canvas.height=resolution==="full"?1920:1280;
-   renderFrame(canvas,loaded.images,0,captionsOn,cinematicMotion);
+   const title=episode?.title??"Episode";
+   const mixCaptions=episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?captions:current.map(x=>x.scene_title);
+   renderFrame(canvas,loaded.images,0,captionsOn,cinematicMotion,title,mixCaptions);
    imageStream=canvas.captureStream(30);
    audio=new AudioContext();await audio.resume();
    const destination=audio.createMediaStreamDestination();
@@ -199,9 +201,10 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    soundBus.connect(destination);
    const voiceBus=audio.createGain();voiceBus.gain.value=voiceLevel/100;
    voiceBus.connect(destination);
-   const renderVoiceLibrary=await voiceRequest(episodeId).catch(()=>null);
+   const renderVoiceLibrary=await voiceRequest(episodeId);
+   if(renderVoiceLibrary.version!==episode?.content_version)throw Error("The script changed. Refresh and retry.");
    const approvedVoices=(renderVoiceLibrary?.assets??[]).filter(a=>a.status==="approved"&&a.signed_url);
-   const decoded:Array<{at:number;buffer:AudioBuffer;who:string}>=[];
+   const decoded:Array<{at:number;buffer:AudioBuffer;who:string;text:string}>=[];
    for(const cue of renderVoiceLibrary?.cues??[]){
     const asset=approvedVoices.find(a=>a.cue_key===cue.key);
     if(!asset?.signed_url)continue;
@@ -215,7 +218,8 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
     }
     if(!response.ok)throw Error("Approved voice for "+cue.who+" could not be loaded (HTTP "+response.status+").");
     const buffer=await audio.decodeAudioData(await response.arrayBuffer());
-    decoded.push({at:cue.at,buffer,who:cue.who});
+    if(cue.at+buffer.duration>totalSeconds)throw Error("Move the line for "+cue.who+" earlier so it finishes before the end.");
+    decoded.push({at:cue.at,buffer,who:cue.who,text:cue.text});
    }
    if(soundFile){
     const buffer=await audio.decodeAudioData(await soundFile.arrayBuffer());
@@ -252,7 +256,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
       fail(Error("Keep this tab visible: the recording was interrupted before 50 seconds."));return;
      }
      const t=Math.min(totalSeconds,(now-begin)/1000);
-     renderFrame(canvas,loaded.images,t,captionsOn,cinematicMotion);
+     renderFrame(canvas,loaded.images,t,captionsOn,cinematicMotion,title,mixCaptions,decoded.find(clip=>t>=clip.at&&t<clip.at+clip.buffer.duration)?.text);
      setProgress(Math.round(100*t/totalSeconds));
      if(t>=totalSeconds){complete();return}
      tick=requestAnimationFrame(frame);
@@ -291,7 +295,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const mime=recordedType==="mp4"?"video/mp4":"video/webm";
    const init=await workflow("POST",episodeId,{action:"init_upload",episode_id:episodeId,
     role:"master_video",mime_type:mime,size_bytes:recorded.size,
-    name:"The Tryout — Clean Dialogue Mix Draft",
+    name:(episode?.title??"Episode")+" — Clean Dialogue Mix Draft",
     source:"manual",license_note:"Browser-rendered cinematic motion-comic of owner-approved original frames and individually approved voice clips. Clean audio bus with optional original synthesized SFX; human visual/audio rights and timing QA required."});
    if(!init.upload)throw Error("Could not initialize private video upload");
    const result=await supabase.storage.from("production-private")
@@ -307,8 +311,8 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
   <h2>Animate & assemble an episode</h2>
   <p className="muted">A browser-only motion-comic renderer using your six approved storyboard frames. Creates a 50-second vertical sequence with cinematic pans, zooms, transitions, chapter markers and optional captions. No AI generation API calls or third-party media credits. This is not full character-motion AI animation.</p>
   <label className="field-label" htmlFor="browser-render-episode">APPROVED EPISODE</label>
-  <select id="browser-render-episode" value={episodeId}
-   onChange={e=>{setEpisodeId(e.target.value);setRecorded(null);setNotice("");setProgress(0)}}>
+  <select id="browser-render-episode" disabled={!!busy} value={episodeId}
+   onChange={e=>{setEpisodeId(e.target.value);setVoiceLibrary(null);setRecorded(null);setNotice("");setProgress(0)}}>
    {episodes.map(e=><option value={e.id} key={e.id}>EP {e.episode_number} · {e.title}</option>)}
   </select>
   <p className="muted">Current storyboard: <strong>{current.filter(s=>s.status==="approved").length} / 6 approved frames</strong>.
@@ -339,7 +343,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
     <input id="sound-level" type="range" min="0" max="70" step="5" value={soundLevel}
      onChange={e=>setSoundLevel(Number(e.target.value))} style={{width:"100%"}}/></>}
   </div>
-  <p className="muted">Approved dialogue lines available for the next render: <strong>{voiceLibrary?.cues.filter(c=>voiceLibrary.assets.some(a=>a.cue_key===c.key&&a.status==="approved")).length??0} / {voiceLibrary?.cues.length??9}</strong>.
+  <p className="muted">Approved dialogue lines available for the next render: <strong>{voiceLibrary?.cues.filter(c=>voiceLibrary.assets.some(a=>a.cue_key===c.key&&a.status==="approved")).length??0} / {voiceLibrary?.cues.length??0}</strong>.
    The renderer automatically places approved character voices at screenplay timestamps. This draft can be rendered without voices for testing.</p>
   <label className="field-label" htmlFor="episode-audio">OPTIONAL ADDITIONAL MUSIC / DIALOGUE TRACK</label>
   <input id="episode-audio" type="file" accept="audio/*" disabled={!!busy}
@@ -364,6 +368,6 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
     {busy==="upload"?"Saving private video…":"Save draft to Assets & Animation"}
    </button>
   </div>}
-  <EpisodeVoiceStudio episodeId={episodeId} episodeTitle={episode?.title??"Episode"} onRefresh={setVoiceLibrary}/>
+  <EpisodeVoiceStudio key={episodeId} episodeId={episodeId} episodeTitle={episode?.title??"Episode"} onRefresh={setVoiceLibrary}/>
  </section>;
 }

@@ -1,3 +1,4 @@
+import VoicePicker from "./VoicePicker";
 import {useEffect,useState} from "react";
 import {supabase} from "./lib/supabase";
 
@@ -198,6 +199,7 @@ export default function CharacterDesignStudio(){
     <select data-tour="character-selector" id="character-select" disabled={!!busy} value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
      {characters.map(c=><option key={c.id} value={c.id}>{c.name} · {ws?.series.find(u=>u.id===c.universe_id)?.title}</option>)}
     </select>
+    {character&&<VoicePicker key={character.id} person={character.id} name={character.name}/>}
     {character?<><h2 className="character-heading">{character.name}</h2>
      <p className="muted">{character.role||"Fictional character"} · Canon v{character.canonical_version}</p>
      <p className="muted">Official visual reference: <strong>{approved?"Approved v"+approved.design_version:"Not yet approved"}</strong></p>
