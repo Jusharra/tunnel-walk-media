@@ -109,7 +109,21 @@ async function invokeOpenAI(prompt:string, maxTokens:number) {
     signal:AbortSignal.timeout(25000),
   });
   const body = await response.json().catch(()=>({})) as Record<string,unknown>;
-  if(!response.ok) throw Error("AI provider failed (HTTP "+response.status+")");
+  if(!response.ok) {
+    const failure = body.error && typeof body.error==="object"
+      ? body.error as Record<string,unknown> : {};
+    const code = String(failure.code ?? failure.type ?? "unclassified").slice(0,80);
+    const category = response.status===429
+      ? (/quota|credit|balance|spend|billing|limit_exceeded/i.test(code)
+          ? "OpenAI account billing, credit or spend limit"
+          : "OpenAI request/token limit or quota")
+      : "OpenAI provider request";
+    const message = category+" (HTTP "+response.status+", code: "+code+"). "+
+      (response.status===429
+        ? "Check API billing, prepaid balance and model/project rate limits. Do not repeatedly retry."
+        : "Check model access and provider request settings.");
+    throw Error(message);
+  }
   const entries=Array.isArray(body.output)?body.output as Array<Record<string,unknown>>:[];
   const output=entries.flatMap(e=>Array.isArray(e.content)?e.content as Array<Record<string,unknown>>:[])
     .filter(e=>e.type==="output_text"&&typeof e.text==="string").map(e=>e.text as string).join("\n");
