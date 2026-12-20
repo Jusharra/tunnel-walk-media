@@ -28,8 +28,8 @@ async function action(method:"GET"|"POST",body?:Record<string,unknown>){
  if(data?.error)throw Error(data.error);
  return data as Payload;
 }
-export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
- const [episodeId,setEpisodeId]=useState("");
+export default function StoryboardPipeline({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
+ const [episodeId,setEpisodeId]=useState(initialEpisode);
  const [shots,setShots]=useState<Shot[]>([]);
  const [selectedId,setSelectedId]=useState("");
  const [production,setProduction]=useState<Production|null>(null);

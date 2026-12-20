@@ -22,8 +22,8 @@ async function request(method:"GET"|"POST",body?:object){
  return data as {jobs?:Job[];job?:Job;production?:Settings;reviews?:ScriptReview[];review?:{decision:string;content_version:number}};
 }
 const tasks=[["script_draft","Script draft"],["storyboard_draft","Storyboard"],["video_prompt","Video direction"],["continuity_review","Continuity audit"]];
-export default function ProductionStudio({episodes}:{episodes:Episode[]}){
- const [episodeId,setEpisodeId]=useState("");const [type,setType]=useState("script_draft");
+export default function ProductionStudio({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
+ const [episodeId,setEpisodeId]=useState(initialEpisode);const [type,setType]=useState("script_draft");
  const [mode,setMode]=useState("prompt_preview");const [jobs,setJobs]=useState<Job[]>([]);
  const [settings,setSettings]=useState<Settings|null>(null);const [selected,setSelected]=useState<Job|null>(null);
  const [reviews,setReviews]=useState<ScriptReview[]>([]);const [reviewNote,setReviewNote]=useState("");
@@ -105,5 +105,5 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
      <button className="primary" disabled={Boolean(busy)} onClick={()=>void reviewScript("approved")}>Approve and save episode script</button>
    </div>:<p className="muted">Only owners and editors can make editorial decisions.</p>}
   </div>}
- </section>} <StoryboardPipeline episodes={episodes}/><MediaStudio episodes={episodes}/></div>;
+ </section>} <StoryboardPipeline episodes={episodes} initialEpisode={initialEpisode}/><MediaStudio episodes={episodes}/></div>;
 }

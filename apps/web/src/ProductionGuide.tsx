@@ -1,190 +1,172 @@
-import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import type {Episode} from "./lib/supabase";
-import {workflow} from "./WorkflowClient";
-import {supabase} from "./lib/supabase";
+import {useEffect,useRef,useState} from "react";
+import {ArrowRight,BookOpen,CheckCircle2,ChevronLeft,ChevronRight,ClipboardCheck,X} from "lucide-react";
+import {supabase,type Episode} from "./lib/supabase";
+import {defaultEpisode,guideSteps,nextAction,updates,type Readiness,type TourPage} from "./guideSteps";
 
-export type TourPage="overview"|"episodes"|"characters"|"assets"|"publishing"|"automation"|"finances";
-type GuideStep={page:TourPage;target:string;heading:string;text:string;action:string};
-const steps:GuideStep[]=[
- {page:"overview",target:'[data-tour="nav-overview"]',heading:"Your production cockpit",
-  text:"Track the episode queue and your approvals here. Your goal is to finish and release The Tryout. Use the guided route rather than jumping between tools.",
-  action:"Review your production status"},
- {page:"episodes",target:'[data-tour="nav-episodes"]',heading:"Start with the approved screenplay",
-  text:"Episode Studio manages the storyline and final release approvals. The Tryout already has an approved script: don't pay to generate another one.",
-  action:"Open the episode catalog"},
- {page:"characters",target:'[data-tour="character-selector"]',heading:"Lock in the character look",
-  text:"Select Marcus, Coach Price or another character. Create a design brief for free, upload reference art (also free), and approve the appearance before storyboard illustrations.",
-  action:"Open Character Design"},
- {page:"automation",target:'[data-tour="storyboard-pipeline"]',heading:"Prepare and inspect the six scenes",
-  text:"Production Engine contains the Storyboard Pipeline. Six draft frames already exist for The Tryout. Download local prompts, create artwork on your computer, then upload each panel for review. Avoid paid Sunburst unless you choose it.",
-  action:"Open Production Engine"},
- {page:"assets",target:'[data-tour="asset-import"]',heading:"Animate, add audio, assemble",
-  text:"Assets & Animation accepts local scene clips, recordings, music, thumbnails and the final MP4. Export the assembly manifest and use the repository's offline FFmpeg helpers. Approve imported files before release.",
-  action:"Open Assets & Animation"},
- {page:"publishing",target:'[data-tour="publishing-metadata"]',heading:"Prepare your website premiere",
-  text:"Choose an approved MP4, add a title, description and optional thumbnail, confirm your rights and quality checks, save the package, then run free QA. This does not upload anything.",
-  action:"Open Publishing Center"},
- {page:"publishing",target:'[data-tour="publishing-release"]',heading:"Approve, publish, record the link",
-  text:"When QA passes, request release approval. Approve in Episode Studio, then confirm publication on the website. Instagram, Threads and YouTube are optional.",
-  action:"Finish the walkthrough"}
-];
-const newItems=[
- {name:"Free-first production",detail:"Use locally created character art and storyboard panels instead of a paid image API."},
- {name:"Assets & Animation",detail:"Import videos, recorded audio and thumbnails. Export a local assembly manifest."},
- {name:"Offline production helpers",detail:"ComfyUI prompt runner, FFmpeg motion panels and video assembly scripts live in the GitHub repository."},
- {name:"Publishing Command Center",detail:"Prepare website releases and social drafts, validate editorial QA and record an authorized release."},
- {name:"Guided walkthrough",detail:"Follow a click-by-click tour and revisit it at any time from the top toolbar."}
-];
-const tourVersion="tw-tour-v1";
-const whatsNewVersion="tw-whatsnew-v1";
-
-export default function ProductionGuide({page,onPage,episodes,identity}:{
- page:TourPage;onPage:(p:TourPage)=>void;episodes:Episode[];identity:string
+type Mode="tour"|"news"|"checklist";
+type Go=(page:TourPage,episodeId?:string)=>void;
+type Pages=Partial<Record<TourPage,string>>;
+const labels={tour:"Production guide",news:"What's new",checklist:"Launch checklist"};
+export default function ProductionGuide({page,onPage,episodes,identity,pages,role,loading}:{
+ page:TourPage;onPage:Go;episodes:Episode[];identity:string;pages:Pages;role:string;loading:boolean
 }){
- const [open,setOpen]=useState<"tour"|"news"|"checklist"|null>(null);
- const [index,setIndex]=useState(0);
- const [highlight,setHighlight]=useState<DOMRect|null>(null);
- const [ready,setReady]=useState<string[]>([]);
- const [failed,setFailed]=useState("");
- const [loading,setLoading]=useState(false);
- const dialog=useRef<HTMLDivElement>(null);
- const key=(name:string)=>name+":"+identity;
- useEffect(()=>{
-  if(!identity)return;
-  try{
-   if(!localStorage.getItem(key(whatsNewVersion)))setOpen("news");
-  }catch{/* Storage may be blocked; guide remains available from toolbar. */}
- },[identity]);
- useEffect(()=>{
-  const onKey=(event:KeyboardEvent)=>{
-   if(open&&event.key==="Escape"){event.preventDefault();close();}
-  };
-  window.addEventListener("keydown",onKey);
-  return()=>window.removeEventListener("keydown",onKey);
- },[open,identity]);
- useEffect(()=>{
-  if(!open)return;
-  const id=requestAnimationFrame(()=>dialog.current?.focus());
-  return()=>cancelAnimationFrame(id);
- },[open,index,page]);
+ const [open,show]=useState<Mode|null>(null);
+ const [position,move]=useState(0);
+ const [episodeId,choose]=useState("");
+ const ref=useRef<HTMLDialogElement>(null);
+ const key="tw-whatsnew-v3:"+identity;
+ const steps=guideSteps(role==="owner").filter(s=>pages[s.page]);
+ const index=Math.min(position,steps.length-1);
  const step=steps[index];
- useLayoutEffect(()=>{
-  if(open!=="tour"){setHighlight(null);return}
-  const get=()=>{
-   const element=document.querySelector<HTMLElement>(step.target)??document.querySelector<HTMLElement>('[data-tour="nav-'+step.page+'"]');
-   if(!element){setHighlight(null);return}
-   const rect=element.getBoundingClientRect();
-   if(rect.top<0||rect.bottom>window.innerHeight)
-    element.scrollIntoView({behavior:"instant",block:"center"});
-   const current=element.getBoundingClientRect();
-   setHighlight(current);
-  };
-  const id=requestAnimationFrame(get);
-  window.addEventListener("resize",get);
-  window.addEventListener("scroll",get,true);
-  return()=>{cancelAnimationFrame(id);window.removeEventListener("resize",get);window.removeEventListener("scroll",get,true)};
- },[open,index,page,step.target,step.page]);
- function close(){
-  if(open==="tour"){
-   try{localStorage.setItem(key(tourVersion),"done")}catch{/* optional */}
+ const selected=episodes.find(e=>e.id===episodeId)??defaultEpisode(episodes);
+ useEffect(()=>{
+  if(!identity||page!=="overview")return;
+  try{if(!localStorage.getItem(key))show("news")}catch{/* Guide is still available. */}
+ },[identity,key]);
+ useEffect(()=>{
+  const dialog=ref.current;
+  if(!dialog)return;
+  if(open){
+   if(!dialog.open)dialog.showModal();
+   dialog.scrollTop=0;
+   dialog.querySelector<HTMLElement>("h2")?.focus({preventScroll:true});
+  }else dialog.close();
+ },[open,index]);
+ function switchTo(mode:Mode|null){
+  if(open==="news")try{localStorage.setItem(key,"seen")}catch{/* Optional. */}
+  if(mode==="tour"){
+   const matches=steps.flatMap((s,i)=>s.page===page?[i]:[]);
+   const late=(page==="episodes"&&selected?.stage==="awaiting_release_approval")||
+    (page==="publishing"&&["published","release_approved"].includes(selected?.stage??""))||
+    (page==="network"&&!!episodeId&&["idea","writing"].includes(selected?.stage??""));
+   move((late?matches.at(-1):matches[0])??0);
   }
-  if(open==="news"){
-   try{localStorage.setItem(key(whatsNewVersion),"seen")}catch{/* optional */}
-  }
-  setHighlight(null);setOpen(null);
+  show(mode);
  }
- function tour(){
-  setIndex(0);onPage(steps[0].page);setOpen("tour");
+ function go(target:TourPage,id?:string){
+  switchTo(null);
+  if(target!==page)onPage(target,id);
  }
- function next(offset:number){
-  const to=index+offset;
-  if(to<0||to>=steps.length){close();return}
-  setIndex(to);onPage(steps[to].page);
- }
- async function checklist(){
-  setOpen("checklist");setFailed("");setReady([]);setLoading(true);
-  try{
-   const ep=episodes.find(e=>e.title==="The Tryout");
-   if(!ep){setFailed("The Tryout is not in your episode catalog.");return}
-   const results:string[]=[];
-   results.push("Episode: "+ep.title+" · "+ep.stage.replaceAll("_"," ")+" · script v"+ep.content_version);
-   if(!supabase)throw Error("Supabase unavailable");
-   const [{data:characters,error:characterError},status]=await Promise.all([
-    supabase.functions.invoke("character-design",{method:"GET"}),
-    workflow("GET",ep.id)
-   ]);
-   if(characterError)throw Error("Character lookup failed: "+characterError.message);
-   const designs=(characters?.designs??[]) as Array<{status:string}>;
-   const approvedReferences=designs.filter((x:{status:string})=>x.status==="approved").length;
-   results.push("Approved character reference sheets: "+approvedReferences+
-    (approvedReferences?" · available":" · missing; begin in Character Design"));
-   const {data:story,error:storyError}=await supabase.functions.invoke("storyboard-pipeline",{method:"GET"});
-   if(storyError)throw Error("Storyboard lookup failed: "+storyError.message);
-   const storyboard=(story?.shots??[]) as Array<{episode_id:string;episode_version:number;status:string}>;
-   const current=storyboard.filter((x:{episode_id:string;episode_version:number;status:string})=>x.episode_id===ep.id&&x.episode_version===ep.content_version);
-   results.push("Storyboard scenes: "+current.length+" · approved frames "+
-    current.filter(x=>x.status==="approved").length);
-   const a=status.artifacts??[];
-   results.push("Imported production assets: "+a.length+" · approved "+a.filter(x=>x.status==="approved").length);
-   results.push("Approved final MP4: "+(a.some(x=>x.role==="master_video"&&x.status==="approved")?"ready":"missing"));
-   results.push("Release QA: "+(status.release?.qa_status??"not run")+" · release stage "+(status.release?.stage??"not started"));
-   results.push("Published URL: "+(status.release?.published_url??"not recorded"));
-   setReady(results);
-  }catch(e){setFailed(e instanceof Error?e.message:String(e))}
-  finally{setLoading(false)}
- }
- // Anchored card position stays in the viewport even on small screens.
- const cardStyle:React.CSSProperties|undefined=highlight&&open==="tour"?{
-  top:Math.min(Math.max(24,highlight.bottom+20),Math.max(24,window.innerHeight-390)),
-  left:window.innerWidth>=740?Math.min(Math.max(20,highlight.left),window.innerWidth-430):16
- }:undefined;
+ const close=()=>switchTo(null);
+ const currentPage=step.page===page;
  return <>
-  <div className="guide-toolbar">
-   <button type="button" className="guide-top-button" onClick={tour} aria-label="Start production walkthrough">ⓘ Guide</button>
-   <button type="button" className="guide-top-button" onClick={()=>{setOpen("news")}}>What's new</button>
-   <button type="button" className="guide-top-button guide-progress-button" onClick={()=>void checklist()}>Launch checklist</button>
+  <div className="guide-toolbar" aria-label="Studio help">
+   <button onClick={()=>switchTo("tour")}><BookOpen size={14}/>Guide</button>
+   <button onClick={()=>switchTo("news")}>What's new</button>
+   <button onClick={()=>switchTo("checklist")}><ClipboardCheck size={14}/>Launch checklist</button>
   </div>
-  {open==="tour"&&<div className="guide-overlay" role="presentation">
-   {highlight&&<div className="guide-spotlight" style={{
-    top:highlight.top-6,left:highlight.left-6,width:highlight.width+12,height:highlight.height+12
-   }}/>}
-   <div ref={dialog} className="guide-tour-card" role="dialog" aria-modal="true"
-     tabIndex={-1} aria-label="Production walkthrough" style={cardStyle}>
-    <div className="guide-eyebrow">YOUR ROUTE · STEP {index+1} OF {steps.length}</div>
-    <h2>{step.heading}</h2><p>{step.text}</p>
-    <div className="guide-dots" aria-label="Tour progress">
-     {steps.map((_,i)=><span key={i} className={i===index?"active":""}/>)}
-    </div>
-    <div className="guide-actions">
-     <button type="button" onClick={close} className="guide-skip">Close guide</button>
-     {index>0&&<button type="button" className="secondary" onClick={()=>next(-1)}>Back</button>}
-     <button type="button" className="primary" onClick={()=>next(1)}>
-      {index===steps.length-1?"Done →":"Next →"}
-     </button>
-    </div>
-   </div>
-  </div>}
-  {(open==="news"||open==="checklist")&&<div className="guide-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
-   <div className="guide-modal" ref={dialog} tabIndex={-1} role="dialog" aria-modal="true"
-     aria-label={open==="news"?"What's new in Tunnel Walk Media":"Launch readiness checklist"}>
-    <button type="button" className="guide-close" onClick={close} aria-label="Close guide">×</button>
-    {open==="news"?<>
-     <div className="guide-eyebrow">TUNNEL WALK MEDIA · PRODUCT UPDATE</div>
-     <h2>What's new in your studio</h2>
-     <p className="guide-lead">We've added a free-first production route from approved screenplay to a website premiere.</p>
-     <div className="guide-updates">{newItems.map(x=><div key={x.name}><strong>{x.name}</strong><p>{x.detail}</p></div>)}</div>
-     <div className="guide-actions"><button type="button" className="secondary" onClick={close}>Not now</button>
-      <button type="button" className="primary" onClick={tour}>Show me around →</button></div>
+  <dialog className="studio-guide" ref={ref} aria-labelledby="guide-heading"
+   onCancel={e=>{e.preventDefault();close()}}
+   onClick={e=>{if(e.target===e.currentTarget)close()}}>
+   {open&&<div className="guide-body">
+    <button className="guide-close" onClick={close} aria-label="Close guide"><X size={20}/></button>
+    <div className="guide-kicker">{open==="tour"?"STEP "+(index+1)+" OF "+steps.length+"  /  "+pages[step.page]+(step.optional?"  /  OPTIONAL":""):"TUNNEL WALK MEDIA  /  "+(open==="news"?"STUDIO UPDATES":"EPISODE READINESS")}</div>
+    <h2 id="guide-heading" tabIndex={-1}>{open==="tour"?step.heading:labels[open]}</h2>
+    {open==="tour"?<>
+     <p>{step.intro}</p>
+     <label className="guide-label">Jump to a step
+      <select value={index} onChange={e=>move(Number(e.target.value))}>
+       {steps.map((s,i)=><option key={s.heading} value={i}>{i+1}. {pages[s.page]} · {s.heading}{s.optional?" (optional)":""}</option>)}
+      </select>
+     </label>
+     <progress aria-label="Walkthrough progress" value={index+1} max={steps.length}/>
+     <ol className="guide-tasks">{step.tasks.map(item=><li key={item}>{item}</li>)}</ol>
+     <div className="guide-next">
+      <span className="guide-kicker">{index+1<steps.length?"UP NEXT":"WALKTHROUGH COMPLETE"}</span>
+      <strong>{steps[index+1]?.heading??"Check an episode or return to Overview."}</strong>
+     </div>
+     <div className="guide-actions">
+      <button className="secondary" disabled={!index} onClick={()=>move(index-1)}><ChevronLeft size={15}/>Back</button>
+      <button className="secondary" onClick={()=>go(step.page,episodeId&&["automation","assets","publishing","episodes"].includes(step.page)?selected?.id:undefined)}>{currentPage?"Return to ":"Open "}{pages[step.page]}</button>
+      <button className="primary" onClick={()=>index+1<steps.length?move(index+1):switchTo("checklist")}>{index+1<steps.length?"Next step":"Launch checklist"}<ChevronRight size={15}/></button>
+     </div>
+    </>:open==="news"?<>
+     <p>Guide now starts on the page you’re using. Follow the numbered steps or choose a task. Launch checklist shows the next action for each episode.</p>
+     <div className="guide-news">{updates.filter(x=>pages[x.page]).map(x=>
+      <button key={x.page} onClick={()=>go(x.page)}>
+       <span className="guide-kicker">{pages[x.page]} <ArrowRight size={14}/></span>
+       <strong>{x.title}</strong>{x.copy}
+      </button>)}</div>
+     <div className="guide-actions">
+      <button className="secondary" onClick={close}>Close</button>
+      <button className="secondary" onClick={()=>switchTo("checklist")}>Launch checklist</button>
+      <button className="primary" onClick={()=>{switchTo("tour");move(0)}}>Start at step 1 <ArrowRight size={15}/></button>
+     </div>
     </>:<>
-     <div className="guide-eyebrow">END-TO-END TESTING · READ-ONLY</div>
-     <h2>The Tryout launch checklist</h2>
-     <p className="guide-lead">Live readiness from your production database. Checking status is free and never queues a paid job or publishes a video.</p>
-     {loading?<p>Checking the current episode and assets…</p>:failed?<p className="guide-error" role="alert">{failed}</p>:
-      <div className="guide-readiness">{ready.map((line,i)=><div key={i}>{line}</div>)}</div>}
-     <div className="guide-actions"><button type="button" className="secondary" onClick={()=>void checklist()}>Refresh checklist</button>
-      <button type="button" className="primary" onClick={tour}>Walk through the flow →</button></div>
+     <p>Check saved progress without running a job or publishing anything.</p>
+     {selected?<>
+      <label className="guide-label">Episode
+       <select value={selected.id} onChange={e=>choose(e.target.value)}>
+        {episodes.map(e=><option value={e.id} key={e.id}>EP {e.episode_number} · {e.title}</option>)}
+       </select>
+      </label>
+      <Checklist key={selected.id} id={selected.id} pages={pages} page={page} go={go} guide={()=>switchTo("tour")}/>
+     </>:loading?<p>Loading episodes…</p>:<>
+      <p>No episodes are available yet. Start in Network Studio or ask an editor to create a draft.</p>
+      {pages.network&&<button className="primary" onClick={()=>go("network")}>Open Network Studio</button>}
+     </>}
     </>}
-   </div>
-  </div>}
+   </div>}
+  </dialog>
+ </>;
+}
+
+function Checklist({id,pages,page,go,guide}:{id:string;pages:Pages;page:TourPage;go:Go;guide:()=>void}){
+ const [result,set]=useState<Readiness>();
+ const [error,fail]=useState("");
+ const [revision,reload]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  async function read(){
+   try{
+    if(!supabase)throw Error();
+    const {data,error}=await supabase.functions.invoke<Readiness>("production-workflow?checklist=1&episode_id="+encodeURIComponent(id),{method:"GET"});
+    if(error||!data||data.id!==id||!Array.isArray(data.characters))throw Error();
+    if(active)set(data);
+   }catch{if(active)fail("Could not load this episode’s status. Refresh the checklist to try again.")}
+  }
+  void read();
+  return ()=>{active=false};
+ },[id,revision]);
+ return <>
+  {error?<p role="alert">{error}</p>:result?<Progress r={result} page={page} pages={pages} go={go}/>:<p role="status">Checking the cast, production files and release…</p>}
+  <div className="guide-actions">
+   <button className="secondary" onClick={guide}>Guide</button>
+   <button className="secondary" disabled={!result&&!error} onClick={()=>{set(undefined);fail("");reload(revision+1)}}>Refresh checklist</button>
+  </div>
+ </>;
+}
+
+function Progress({r,page,pages,go}:{r:Readiness;page:TourPage;pages:Pages;go:Go}){
+ const next=nextAction(r);
+ const live=r.stage==="published";
+ const cast=r.characters;
+ const missing=(key:"voice"|"art")=>cast.filter(c=>!c[key]).map(c=>c.name);
+ const summary=(key:"voice"|"art")=>!cast.length?"No linked characters":!missing(key).length?(cast.length===1?"1 of 1 character":"All "+cast.length+" linked characters"):"Missing for "+missing(key).join(", ");
+ const releaseStage=live?"Published":r.stage==="release_approved"?"Approved for website":r.stage==="awaiting_release_approval"?"Review pending":"Not yet approved";
+ const checks=[
+  ["Character references",summary("art")],
+  ["Recurring voices",summary("voice")],
+  ["Script",r.script?"Approved for this version":"Approval pending"],
+  ["Storyboard",!r.panels?"No frames yet":r.approved+" of "+r.panels+" frames approved"],
+  ["Production files",r.assets+" approved"],
+  ["Final MP4",r.selected?"Approved and selected":r.master?"Approved, select it in the package":"No approved master"],
+  ["Release package",r.release?r.release[0].toUpperCase()+r.release.slice(1).replaceAll("_"," "):"Not saved"],
+  ["Release QA",r.qa==="not_run"?"Not run":r.qa==="passed"?"Passed":"Blocked"],
+  ["Website",releaseStage]
+ ];
+ return <>
+  <div className="guide-stage">{r.stage.replaceAll("_"," ")} · Version {r.version}</div>
+  <div className="guide-next" role="status">
+   <span className="guide-kicker">{live?"ON THE WEBSITE":"NEXT ACTION"} · {pages[next.page]??"Ask an editor"}</span>
+   <strong>{next.task}</strong>
+   {live?<a className="primary" target="_blank" rel="noreferrer" href={"/watch/"+(r.id==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?"the-tryout":r.id)}>Watch on Tunnel Walk Media <ArrowRight size={14}/></a>:
+    pages[next.page]&&<button className="primary" onClick={()=>go(next.page,r.id)}>{page===next.page?"Return to ":"Open "}{pages[next.page]} <ArrowRight size={14}/></button>}
+   {page===next.page&&!live&&<small>Check that {r.title} is selected on this page.</small>}
+  </div>
+  {r.blockers.length>0&&<div className="guide-issues"><strong>Resolve before requesting approval</strong>
+   <ul>{r.blockers.map((b,i)=><li key={i}>{b.replace(/^YouTube /,"Video ")}</li>)}</ul></div>}
+  <dl className="guide-checks">{checks.map(([term,value])=><div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
+  <p className="guide-note"><CheckCircle2 size={15}/>Cast and frame counts help with production. An imported MP4 can use its own visuals and audio. Release QA and approval still apply.</p>
  </>;
 }

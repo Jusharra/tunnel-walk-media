@@ -109,6 +109,37 @@ async function getQa(ep:Record<string,unknown>,pkg:Record<string,unknown>,arts:A
   approved_clips:scenes.length,generated_at:new Date().toISOString(),
   validator:"free_first_editorial_qa_v1",human_attestations_required:true};
 }
+// Staff-only launch summary. Never sign media, run QA, or mutate a release here.
+async function readiness(ep:any,arts:any[],pkg:any,shots:any[]){
+ const [reviews,links]=await Promise.all([
+  db.from("script_reviews").select("reviewed_script").eq("episode_id",ep.id).eq("decision","approved"),
+  db.from("episode_entities").select("world_entities!inner(id,name,canonical_version)").eq("episode_id",ep.id).eq("world_entities.kind","character")
+ ]);
+ if(reviews.error||links.error)throw Error("Could not check the screenplay and cast");
+ const cast=(links.data??[]).map((row:any)=>row.world_entities);
+ const ids=cast.map(c=>c.id);
+ let characters:{name:string;art:boolean;voice:boolean}[]=[];
+ if(ids.length){
+  const [art,voices]=await Promise.all([
+   db.from("character_designs").select("entity_id,source_canon_version").in("entity_id",ids).eq("status","approved"),
+   db.from("app_settings").select("key").in("key",ids.map(id=>"twm_voice_"+id))
+  ]);
+  if(art.error||voices.error)throw Error("Could not check character references or casting");
+  characters=cast.map(c=>({name:c.name,
+   art:!!art.data?.some(a=>a.entity_id===c.id&&a.source_canon_version===c.canonical_version),
+   voice:!!voices.data?.some(v=>v.key==="twm_voice_"+c.id)}));
+ }
+ const masters=arts.filter(a=>a.role==="master_video"&&a.status==="approved"&&a.mime_type==="video/mp4"&&a.byte_size>50000);
+ return {
+  id:ep.id,stage:ep.stage,version:ep.content_version,title:ep.title,
+  script:!!ep.script&&!!reviews.data?.some(r=>r.reviewed_script===ep.script),characters,
+  panels:shots.length,approved:shots.filter(s=>s.status==="approved").length,
+  assets:arts.filter(a=>a.status==="approved").length,master:masters.length>0,
+  selected:masters.some(m=>m.id===pkg?.master_artifact_id),
+  release:pkg?.stage??null,qa:pkg?.qa_status??"not_run",
+  blockers:pkg?.qa_status==="blocked"?(pkg.qa_report?.blockers??[]):[]
+ };
+}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:headers(req)});
  try{
@@ -126,6 +157,8 @@ Deno.serve(async(req:Request)=>{
       .eq("episode_id",id).eq("episode_version",ep.content_version).order("shot_number")
    ]);
    if(shots.error)throw Error("Shot lookup failed");
+   if(new URL(req.url).searchParams.get("checklist")==="1")
+    return reply(req,await readiness(ep,arts,pkg,shots.data??[]));
    const decorated=await Promise.all(arts.map(async a=>{
     if(!a.asset_id||a.status==="pending_upload")return {...a,signed_url:null};
     const {data}=await db.storage.from(bucket).createSignedUrl(a.upload_path,600);
@@ -182,7 +215,9 @@ Deno.serve(async(req:Request)=>{
     return reply(req,{error:"Episode version or stage changed"},409);
    const {data:info,error:infoError}=await db.storage.from(bucket).info(a.upload_path);
    if(infoError||!info) return reply(req,{error:"Storage file not found. Complete the upload first."},409);
-   const bytes=Number((info as {metadata?:{size?:number}}).metadata?.size??(info as {size?:number}).size??0);
+   // Supabase Storage .info() returns size at the top level; metadata.size may be absent.
+   const shape=info as {size?:number;metadata?:{size?:number;contentLength?:number}};
+   const bytes=Number(shape.size??shape.metadata?.size??shape.metadata?.contentLength??0);
    if(!Number.isSafeInteger(bytes)||bytes<512||bytes>a.bytes_limit)
     return reply(req,{error:"Stored file exceeds allowed size or storage metadata is unavailable"},409);
    if(Math.abs(bytes-Number(input.size_bytes??bytes))>0)return reply(req,{error:"Upload size mismatch"},409);

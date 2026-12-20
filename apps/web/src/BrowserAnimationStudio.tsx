@@ -141,8 +141,8 @@ function supportedFormat():{mime:string;extension:"mp4"|"webm"}|null{
   return {mime,extension:mime.startsWith("video/mp4")?"mp4":"webm"};
  return null;
 }
-export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
- const [episodeId,setEpisodeId]=useState("");
+export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
+ const [episodeId,setEpisodeId]=useState(initialEpisode);
  const [panels,setPanels]=useState<Panel[]>([]);
  const [busy,setBusy]=useState("");
  const [error,setError]=useState("");

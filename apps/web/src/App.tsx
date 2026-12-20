@@ -50,15 +50,16 @@ const reviewStages:Record<string,{kind:ReviewKind, label:string}> = {
 const dateString = (date:string) => new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric"}).format(new Date(date));
 
 function Shell({children,view,onView,onLogout,role,email,loading,episodes,userId}:{
-  children:React.ReactNode;view:View;onView:(v:View)=>void;onLogout:()=>void;
+  children:React.ReactNode;view:View;onView:(v:View,episodeId?:string)=>void;onLogout:()=>void;
   role:string;email:string;loading:boolean;episodes:Episode[];userId:string
 }) {
   const [open,setOpen]=useState(false);
+ const visible=sidebar.filter(item=>item.id==="network"?["owner","editor"].includes(role):item.id!=="channels"||role==="owner");
   return <div className="app-shell">
     <aside className={`sidebar ${open?"sidebar-open":""}`}>
       <div className="brand"><div className="brand-icon"><span>T</span></div><div><strong>TUNNEL WALK</strong><small>MEDIA / STUDIOS</small></div></div>
       <div className="side-label">WORKSPACE</div>
-      <nav aria-label="Main navigation">{sidebar.filter(item=>item.id==="network"?["owner","editor"].includes(role):item.id!=="channels"||role==="owner").map(item=><button key={item.id} data-tour={"nav-"+item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
+      <nav aria-label="Main navigation">{visible.map(item=><button key={item.id} data-tour={"nav-"+item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
       <div className="sidebar-bottom">
         <div className="network-card"><div className="network-orb"/><div><strong>NETWORK STATUS</strong><span><i className="live-dot"/>Foundation online</span><p>Website first. Paid generation and social posts require manual action.</p></div></div>
         <div className="user-row"><div className="avatar">{email.slice(0,1).toUpperCase()}</div><div className="user-text"><strong>{email}</strong><span>{role} access</span></div><button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onLogout}><LogOut size={17}/></button></div>
@@ -66,7 +67,7 @@ function Shell({children,view,onView,onLogout,role,email,loading,episodes,userId
     </aside>
     {open && <div className="scrim" onClick={()=>setOpen(false)}/>}
     <div className="app-body">
-      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions">{view!=="voices"&&view!=="network"&&view!=="channels"&&<ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/>}<span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
+      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions"><ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId} role={role} loading={loading} pages={Object.fromEntries(visible.map(item=>[item.id,item.label]))}/><span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
       <main aria-busy={loading}>{children}</main>
     </div>
   </div>;
@@ -135,6 +136,7 @@ function ComingSoon({view}:{view:View}) {
 function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
  const [view,setView]=useState<View>(location.pathname==="/admin/voices"?"voices":location.pathname.startsWith("/admin/connect/")?"channels":"overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
  const [role,setRole]=useState("member"),[loading,setLoading]=useState(true),[err,setErr]=useState("");
+ const [launchId,setLaunchId]=useState("");
  const [reviewing,setReviewing]=useState<Episode|null>(null);
  const refresh=useCallback(async()=>{setLoading(true);setErr("");
    try{const result=await getEpisodes();setEpisodes(result.episodes);setRole(result.role)}
@@ -146,9 +148,9 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
   return()=>window.removeEventListener("tunnel-walk-episodes-changed",update)},[refresh]);
  const awaiting=useMemo(()=>episodes.filter(e=>Boolean(reviewStages[e.stage])),[episodes]);
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
- return <Shell view={view} onView={v=>{if(v==="voices"||view==="voices")window.history.replaceState({}, "", v==="voices"?"/admin/voices":"/admin");setView(v);window.scrollTo(0,0)}} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
+ return <Shell view={view} onView={(v,id)=>{setLaunchId(id??"");if(v==="voices"||view==="voices")window.history.replaceState({}, "", v==="voices"?"/admin/voices":"/admin");setView(v);window.scrollTo(0,0)}} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
    {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
-   view==="voices"?<VoiceStudio/>:view==="network"?<Network owner={role==="owner"}/>:view==="channels"?role==="owner"?<Channels/>:<p>Checking owner access…</p>:view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
+   view==="voices"?<VoiceStudio/>:view==="network"?<Network owner={role==="owner"} initialDraft={launchId}/>:view==="channels"?role==="owner"?<Channels/>:<p>Checking owner access…</p>:view==="automation"?<ProductionStudio episodes={episodes} initialEpisode={launchId}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes} initialEpisode={launchId}/>:view==="publishing"?<PublishingStudio episodes={episodes} initialEpisode={launchId}/>:view==="finances"?<ComingSoon view={view}/>:
    <div className="content-container">
      <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / PRODUCTION SYSTEM</p><h1>{view==="overview"?"Your network, at a glance.":"The Episode Studio."}</h1><p className="subtitle">{view==="overview"?"Everything that needs your attention, in one place.":"Review stories, manage approvals, and keep the universe consistent."}</p></div><button className="secondary refresh" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> Refresh</button></div>
      {view==="overview"&&<><div className="metric-grid">
@@ -159,7 +161,7 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
      </div><div className="section-split"><div><span className="eyebrow">YOUR REVIEW QUEUE</span><h2>Decisions waiting for you <span className="count-pill">{awaiting.length}</span></h2></div><button className="text-link" onClick={()=>setView("episodes")}>View all episodes <ArrowRight size={17}/></button></div></>}
      {view==="episodes"&&<div className="section-split"><div><span className="eyebrow">TUNNEL WALK ORIGINALS</span><h2>Episode catalog <span className="count-pill">{episodes.length}</span></h2></div></div>}
      <div className="episode-list">{loading?<div className="loading-state"><RefreshCw size={20} className="spin"/> Loading episodes…</div>:
-        (view==="overview"?awaiting:episodes).length ? (view==="overview"?awaiting:episodes).map(ep=><EpisodeCard key={ep.id} episode={ep} onReview={setReviewing}/>) :
+        (view==="overview"?awaiting:episodes).length ? (view==="overview"?awaiting:launchId?[...episodes].sort((a,b)=>Number(b.id===launchId)-Number(a.id===launchId)):episodes).map(ep=><EpisodeCard key={ep.id} episode={ep} onReview={setReviewing}/>) :
         <div className="empty-state"><CheckCircle2 size={28}/><h3>{view==="overview"?"Your queue is clear.":"No episodes found."}</h3><p>{view==="overview"?"There are no editorial decisions awaiting review.":"Import or create an episode to begin."}</p></div>}
      </div>
      {view==="overview"&&<div className="bottom-grid"><div className="info-card"><div className="info-icon"><Sparkles size={19}/></div><h3>One creative universe. Infinite possibilities.</h3><p>Manage series and episode drafts in Network Studio. Only approved website releases reach the public catalog.</p><button className="text-link" onClick={()=>setView("episodes")}>Explore catalog <ArrowRight size={16}/></button></div>

@@ -16,9 +16,9 @@ const tabs={home:"Homepage",episode:"Episodes",sport:"Sports",series:"Series",le
 type Tab=keyof typeof tabs;
 const options=(items:Item[])=>items.map(x=><option key={x.id} value={x.id}>{x.name}</option>);
 const art=(value?:string)=><label>Public artwork URL<input type="url" name="poster" defaultValue={value??""} placeholder="https://…/poster.webp"/><small>Use cleared artwork on a permanent HTTPS URL. Leave blank for default artwork.</small></label>;
-export default function Network({owner}:{owner:boolean}){
- const [data,set]=useState<Library>(),[tab,change]=useState<Tab>(owner?"home":"episode");
- const [scope,pick]=useState(""),[record,select]=useState(""),[busy,wait]=useState(false);
+export default function Network({owner,initialDraft=""}:{owner:boolean;initialDraft?:string}){
+ const [data,set]=useState<Library>(),[tab,change]=useState<Tab>(owner&&!initialDraft?"home":"episode");
+ const [scope,pick]=useState(""),[record,select]=useState(initialDraft),[busy,wait]=useState(false);
  const [message,show]=useState(""),[revision,bump]=useState(0);
  async function load(){
   const result=await supabase!.rpc("network_studio");

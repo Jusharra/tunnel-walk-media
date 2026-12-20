@@ -10,8 +10,8 @@ const roles:Record<ArtifactRole,string>={
  audio:"Voiceover / music / sound",thumbnail:"YouTube thumbnail",other:"Supporting file"
 };
 const sources=["manual","local_ffmpeg","local_comfyui","recorded","licensed","other"] as const;
-export default function AssetWorkspace({episodes}:{episodes:Episode[]}){
- const [episodeId,setEpisodeId]=useState("");
+export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
+ const [episodeId,setEpisodeId]=useState(initialEpisode);
  const [role,setRole]=useState<ArtifactRole>("scene_video"),[shotId,setShotId]=useState("");
  const [file,setFile]=useState<File|null>(null),[name,setName]=useState("");
  const [source,setSource]=useState<(typeof sources)[number]>("manual");
@@ -89,7 +89,7 @@ export default function AssetWorkspace({episodes}:{episodes:Episode[]}){
    <span>Human approval required</span></div>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
-  <BrowserAnimationStudio episodes={episodes}/>
+  <BrowserAnimationStudio episodes={episodes} initialEpisode={initialEpisode}/>
   <div className="production-grid">
    <section className="production-panel" data-tour="asset-import">
     <p className="eyebrow">01 / SELECT EPISODE</p>

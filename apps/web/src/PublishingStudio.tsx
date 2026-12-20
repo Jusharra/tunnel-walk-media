@@ -25,8 +25,8 @@ const base={title:"",description:"",tags:"",youtube_visibility:"private" as "pri
  music_rights_confirmed:false,likeness_rights_confirmed:false,video_specs_confirmed:false,
  audio_mix_checked:false,captions_checked:false,thumbnail_checked:false,creator_reviewed:false
 };
-export default function PublishingStudio({episodes}:{episodes:Episode[]}){
- const [episodeId,setEpisodeId]=useState("");
+export default function PublishingStudio({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
+ const [episodeId,setEpisodeId]=useState(initialEpisode);
  const [current,setCurrent]=useState<{stage:string;version:number;title:string}|null>(null);
  const [assets,setAssets]=useState<Artifact[]>([]);
  const [pkg,setPkg]=useState<ReleasePackage|null>(null);
