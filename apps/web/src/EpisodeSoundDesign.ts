@@ -50,38 +50,24 @@ export function scheduleVoiceAudio(ctx:AudioContext,destination:AudioNode,
  clips:Array<{at:number;buffer:AudioBuffer;who:string}>,origin:number):VoicePlacement[]{
  const ordered=[...clips].sort((a,b)=>a.at-b.at);
  const placed:VoicePlacement[]=[];
- let lastEnd=0;
- const compressor=ctx.createDynamicsCompressor();
- compressor.threshold.value=-21;compressor.knee.value=14;
- compressor.ratio.value=2.3;compressor.attack.value=.008;compressor.release.value=.16;
- compressor.connect(destination);
- for(let i=0;i<ordered.length;i++){
-  const clip=ordered[i],next=ordered[i+1];
-  // Preserve story order and short pauses; modest time compression minimizes overlap.
-  const start=Math.max(clip.at,lastEnd+.22);
-  const sceneBound=clip.at<12?12:clip.at<20?20:clip.at<28?28:clip.at<38?38:50;
-  const nextBound=next?Math.max(start+.5,next.at-.20):sceneBound-.35;
-  const available=Math.max(.7,Math.min(sceneBound-.2,nextBound)-start);
-  const speed=Math.min(1.20,Math.max(.96,clip.buffer.duration/available));
-  const duration=clip.buffer.duration/speed;
-  // Never cut dialogue: flag scenes needing a script-level timing revision separately.
-  const source=ctx.createBufferSource();source.buffer=clip.buffer;source.playbackRate.value=speed;
+ for(const clip of ordered){
+  // NEVER change playback speed or pitch of an approved performance.
+  // The earlier version sped up short lines by as much as 20%, making
+  // the start of the episode sound unlike the individually approved voices.
+  const start=Math.max(0,clip.at),duration=clip.buffer.duration;
+  const source=ctx.createBufferSource();source.buffer=clip.buffer;
   const gain=ctx.createGain(),at=origin+start;
-  const envelope=.025;
-  const volume=clip.who.includes("Owner")?.85:1;
-  gain.gain.setValueAtTime(.0001,at);
+  const envelope=Math.min(.035,duration/6);
+  const volume=clip.who.includes("Owner")?.88:1;
+  gain.gain.setValueAtTime(0,at);
   gain.gain.linearRampToValueAtTime(volume,at+envelope);
-  gain.gain.setValueAtTime(volume,at+Math.max(envelope,duration-.09));
-  gain.gain.linearRampToValueAtTime(.0001,at+duration);
-  if(clip.who.includes("Owner")){
-   // Slight radio filtering without the harsh high-Q scratch of the original version.
-   const hp=ctx.createBiquadFilter();hp.type="highpass";hp.frequency.value=210;
-   const lp=ctx.createBiquadFilter();lp.type="lowpass";lp.frequency.value=4100;
-   source.connect(hp).connect(lp).connect(gain).connect(compressor);
-  }else source.connect(gain).connect(compressor);
+  gain.gain.setValueAtTime(volume,at+Math.max(envelope,duration-.055));
+  gain.gain.linearRampToValueAtTime(0,at+duration);
+  // Keep the full original approved clip with its exact voice timbre.
+  // Avoid band-pass filtering and dynamics compression on dialogue.
+  source.connect(gain).connect(destination);
   source.start(at);
-  placed.push({at:start,duration,who:clip.who,speed});
-  lastEnd=start+duration;
+  placed.push({at:start,duration,who:clip.who,speed:1});
  }
  return placed;
 }
