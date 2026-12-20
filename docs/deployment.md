@@ -34,3 +34,9 @@ Only invite trusted Auth users; ensure each administrator has an explicit `admin
 - Perform an authenticated owner sign-in, episode retrieval, and approval test.
 - Verify redirects `/admin` and `/login` work after page reload.
 - Add actual episode media, automated production workers and social integrations later.
+
+## Public website releases
+
+The on-site player reads the explicitly published catalog in `apps/web/src/Releases.tsx`. Add a unique slug and public video URL for each approved release, including website-only shorts. No YouTube URL or change to the private production workflow is required. Use the episode number only for episodes. Check /episodes and /watch/<slug> before deploying.
+
+This repository and its history are public. Only add files separately cleared for public distribution. Keep drafts, private references and access-controlled collectibles out of Git and the public folder.
