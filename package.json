@@ -1,0 +1,14 @@
+{
+  "name": "tunnel-walk-media",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @tunnel-walk/web",
+    "build": "npm run build --workspace @tunnel-walk/web",
+    "typecheck": "npm run typecheck --workspace @tunnel-walk/web"
+  }
+}

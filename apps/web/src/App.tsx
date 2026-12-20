@@ -1,0 +1,168 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import type { Session } from "@supabase/supabase-js";
+import {
+  Activity, ArrowDownLeft, ArrowRight, Check, CheckCircle2, ChevronDown,
+  CircleDollarSign, Clapperboard, Clock3, Film, GitBranch, LayoutDashboard,
+  LockKeyhole, LogOut, Menu, RadioTower, RefreshCw, ShieldCheck, Sparkles,
+  Users, X, XCircle, Zap,
+} from "lucide-react";
+import { configured, getEpisodes, reviewEpisode, supabase } from "./lib/supabase";
+import type { Episode, ReviewDecision, ReviewKind } from "./lib/supabase";
+
+type View = "overview" | "episodes" | "publishing" | "automation" | "finances";
+const titles: Record<View,string> = {
+  overview:"Overview",episodes:"Episode Studio",publishing:"Distribution",
+  automation:"Automation",finances:"Revenue & Costs",
+};
+const sidebar = [
+  { id:"overview" as View, label:"Overview", icon:LayoutDashboard },
+  { id:"episodes" as View, label:"Episode Studio", icon:Clapperboard },
+  { id:"publishing" as View, label:"Distribution", icon:RadioTower },
+  { id:"automation" as View, label:"Automation", icon:Zap },
+  { id:"finances" as View, label:"Revenue & Costs", icon:CircleDollarSign },
+];
+const stageNames:Record<string,string> = {
+  idea:"Idea",writing:"Writing",awaiting_story_approval:"Story review",
+  story_approved:"Story approved",producing:"Producing",qa:"Quality check",
+  awaiting_release_approval:"Release review",release_approved:"Release approved",
+  scheduled:"Scheduled",published:"Published",blocked:"Blocked",archived:"Archived",
+};
+const reviewStages:Record<string,{kind:ReviewKind, label:string}> = {
+  awaiting_story_approval:{kind:"story",label:"Review story"},
+  story_approved:{kind:"production",label:"Authorize production"},
+  awaiting_release_approval:{kind:"release",label:"Review release"},
+};
+const dateString = (date:string) => new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric"}).format(new Date(date));
+
+function Shell({children,view,onView,onLogout,role,email,loading}:{
+  children:React.ReactNode;view:View;onView:(v:View)=>void;onLogout:()=>void;
+  role:string;email:string;loading:boolean
+}) {
+  const [open,setOpen]=useState(false);
+  return <div className="app-shell">
+    <aside className={`sidebar ${open?"sidebar-open":""}`}>
+      <div className="brand"><div className="brand-icon"><span>T</span></div><div><strong>TUNNEL WALK</strong><small>MEDIA / STUDIOS</small></div></div>
+      <div className="side-label">WORKSPACE</div>
+      <nav aria-label="Main navigation">{sidebar.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
+      <div className="sidebar-bottom">
+        <div className="network-card"><div className="network-orb"/><div><strong>NETWORK STATUS</strong><span><i className="live-dot"/>Foundation online</span><p>AI generation and social distribution are not yet connected.</p></div></div>
+        <div className="user-row"><div className="avatar">{email.slice(0,1).toUpperCase()}</div><div className="user-text"><strong>{email}</strong><span>{role} access</span></div><button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onLogout}><LogOut size={17}/></button></div>
+      </div>
+    </aside>
+    {open && <div className="scrim" onClick={()=>setOpen(false)}/>}
+    <div className="app-body">
+      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions"><span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
+      <main aria-busy={loading}>{children}</main>
+    </div>
+  </div>;
+}
+
+function SignIn({onAuthenticated}: {onAuthenticated:()=>void}) {
+  const [email,setEmail]=useState("");const [password,setPassword]=useState("");
+  const [busy,setBusy]=useState(false);const [error,setError]=useState("");
+  async function submit(event:FormEvent){event.preventDefault();setError("");setBusy(true);
+    const {error}=await supabase!.auth.signInWithPassword({email,password});
+    setBusy(false);if(error)setError(error.message);else onAuthenticated();
+  }
+  return <div className="login-page"><div className="login-glow"/><div className="login-card">
+    <div className="login-logo"><span>T</span></div><p className="eyebrow">TUNNEL WALK / PRIVATE WORKSPACE</p>
+    <h1>Behind every <em>great story.</em></h1><p className="muted login-intro">Welcome to your production command center. Sign in to review episodes and manage your universe.</p>
+    <form onSubmit={submit}><label htmlFor="email">EMAIL ADDRESS</label><input id="email" type="email" autoComplete="email" placeholder="you@example.com" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="password">PASSWORD</label><input id="password" type="password" autoComplete="current-password" required placeholder="••••••••••••" value={password} onChange={e=>setPassword(e.target.value)}/>
+      {error&&<div role="alert" className="error-box">{error}</div>}
+      <button className="primary login-button" disabled={busy}>{busy?"Signing in…":"Enter Control Center"}<ArrowRight size={17}/></button>
+    </form><p className="login-foot"><LockKeyhole size={14}/> Access is restricted to authorized team members. No public sign-up.</p>
+  </div><p className="login-copyright">© Tunnel Walk Media · Private production workspace</p></div>;
+}
+
+function ReviewDialog({episode,close,submitted}:{
+ episode:Episode;close:()=>void;submitted:()=>Promise<void>
+}) {
+ const stage=reviewStages[episode.stage];const [note,setNote]=useState("");
+ const [busy,setBusy]=useState<ReviewDecision|null>(null);const [error,setError]=useState("");
+ const action=async(decision:ReviewDecision)=>{setBusy(decision);setError("");
+   try{await reviewEpisode(episode.id,episode.content_version,stage.kind,decision,note);await submitted();close();}
+   catch(e){setError(e instanceof Error?e.message:"Approval failed.");}
+   finally{setBusy(null);}
+ };
+ return <div className="modal-backdrop" onClick={close}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={e=>e.stopPropagation()}>
+   <div className="modal-top"><span className="eyebrow">EDITORIAL / {stage.kind.toUpperCase()}</span><button aria-label="Close" className="icon-btn" onClick={close}><X size={20}/></button></div>
+   <h2 id="review-title">{episode.title}</h2><p className="muted">{episode.logline||"No logline available."}</p>
+   <div className="modal-info"><span>Episode {String(episode.episode_number).padStart(2,"0")}</span><span>Version {episode.content_version}</span><span>{stageNames[episode.stage]}</span></div>
+   {stage.kind==="production"&&<div className="notice"><Activity size={17}/> Production workers are not yet active. This approval records authorization but will not generate media.</div>}
+   {stage.kind==="release"&&<div className="notice"><Activity size={17}/> Social publishing is not yet connected. This approval will not publish automatically.</div>}
+   <label htmlFor="review-notes" className="field-label">REVIEW NOTES (OPTIONAL)</label><textarea id="review-notes" value={note} onChange={e=>setNote(e.target.value)} maxLength={2000} placeholder="What should we change or keep?"/>
+   {error&&<div className="error-box" role="alert">{error}</div>}
+   <div className="modal-actions"><button className="secondary danger" disabled={busy!==null} onClick={()=>action("rejected")}><XCircle size={16}/> Reject</button><button className="secondary" disabled={busy!==null} onClick={()=>action("revision_requested")}>Request changes</button><button className="primary" disabled={busy!==null} onClick={()=>action("approved")}><Check size={16}/>{busy?"Saving…":"Approve"}</button></div>
+ </section></div>;
+}
+
+function EpisodeCard({episode,onReview}: {episode:Episode;onReview:(episode:Episode)=>void}) {
+ const review=reviewStages[episode.stage];
+ const isReady=Boolean(review);
+ return <article className="episode-card">
+   <div className="episode-art"><div className="art-glow"/><Film size={32}/><span className="art-number">EP {String(episode.episode_number).padStart(2,"0")}</span></div>
+   <div className="episode-content"><div className="episode-header"><span className="eyebrow">THE LATE BLOOM · SEASON 01</span><span className={`badge ${isReady?"badge-warning":"badge-muted"}`}>{isReady&&<span className="badge-dot"/>}{stageNames[episode.stage]??episode.stage}</span></div>
+   <h3>{episode.title}</h3><p className="episode-logline">{episode.logline||"No synopsis provided."}</p><div className="episode-bottom"><span><Clock3 size={14}/>Updated {dateString(episode.updated_at)}</span>{review?<button className="review-btn" onClick={()=>onReview(episode)}>{review.label}<ArrowRight size={16}/></button>:<span className="locked-action">No action required</span>}</div>
+   </div>
+ </article>;
+}
+
+function ComingSoon({view}:{view:View}) {
+ const descriptions:Record<"publishing"|"automation"|"finances",string>={
+   publishing:"YouTube, Instagram, Threads and Facebook distribution will appear here once platform authorizations and publishing workers are connected.",
+   automation:"Manage research agents, production jobs, schedules, retry controls and spending limits after the processing engine is implemented.",
+   finances:"Revenue, production costs and payout links will appear here after a verified payments and analytics integration is established.",
+ };
+ const Icon=view==="publishing"?RadioTower:view==="automation"?Zap:CircleDollarSign;
+ return <section className="content-container"><div className="page-title"><p className="eyebrow">TUNNEL WALK / COMING NEXT</p><h1>{titles[view]}</h1></div><div className="soon-card"><div className="soon-icon"><Icon size={30}/></div><span className="badge badge-muted">Not connected</span><h2>This module is on the roadmap.</h2><p>{descriptions[view as keyof typeof descriptions]}</p><div className="notice"><ShieldCheck size={17}/> No external posts, generation charges or payouts will be triggered from this screen.</div></div></section>;
+}
+
+function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
+ const [view,setView]=useState<View>("overview"),[episodes,setEpisodes]=useState<Episode[]>([]);
+ const [role,setRole]=useState("member"),[loading,setLoading]=useState(true),[err,setErr]=useState("");
+ const [reviewing,setReviewing]=useState<Episode|null>(null);
+ const refresh=useCallback(async()=>{setLoading(true);setErr("");
+   try{const result=await getEpisodes();setEpisodes(result.episodes);setRole(result.role)}
+   catch(e){setErr(e instanceof Error?e.message:"Unable to reach backend.");}
+   finally{setLoading(false)}
+ },[]);
+ useEffect(()=>{void refresh()},[refresh]);
+ const awaiting=useMemo(()=>episodes.filter(e=>Boolean(reviewStages[e.stage])),[episodes]);
+ const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
+ return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading}>
+   {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
+   view==="publishing"||view==="automation"||view==="finances"?<ComingSoon view={view}/>:
+   <div className="content-container">
+     <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / PRODUCTION SYSTEM</p><h1>{view==="overview"?"Your network, at a glance.":"The Episode Studio."}</h1><p className="subtitle">{view==="overview"?"Everything that needs your attention, in one place.":"Review stories, manage approvals, and keep the universe consistent."}</p></div><button className="secondary refresh" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> Refresh</button></div>
+     {view==="overview"&&<><div className="metric-grid">
+       <div className="metric-card"><span className="metric-label">TOTAL EPISODES<Film size={17}/></span><strong>{loading?"—":episodes.length}</strong><small>Bay City Ironhawks</small></div>
+       <div className="metric-card metric-attention"><span className="metric-label">NEEDS REVIEW<Clock3 size={17}/></span><strong>{loading?"—":awaiting.length}</strong><small>Editorial decisions pending</small></div>
+       <div className="metric-card"><span className="metric-label">RELEASED / SCHEDULED<CheckCircle2 size={17}/></span><strong>{loading?"—":scheduled}</strong><small>Across the current catalog</small></div>
+       <div className="metric-card"><span className="metric-label">LIVE AUTOMATIONS<Zap size={17}/></span><strong>0</strong><small>Production pipeline not enabled</small></div>
+     </div><div className="section-split"><div><span className="eyebrow">YOUR REVIEW QUEUE</span><h2>Decisions waiting for you <span className="count-pill">{awaiting.length}</span></h2></div><button className="text-link" onClick={()=>setView("episodes")}>View all episodes <ArrowRight size={17}/></button></div></>}
+     {view==="episodes"&&<div className="section-split"><div><span className="eyebrow">THE LATE BLOOM · SEASON 01</span><h2>Episode catalog <span className="count-pill">{episodes.length}</span></h2></div></div>}
+     <div className="episode-list">{loading?<div className="loading-state"><RefreshCw size={20} className="spin"/> Loading episodes…</div>:
+        (view==="overview"?awaiting:episodes).length ? (view==="overview"?awaiting:episodes).map(ep=><EpisodeCard key={ep.id} episode={ep} onReview={setReviewing}/>) :
+        <div className="empty-state"><CheckCircle2 size={28}/><h3>{view==="overview"?"Your queue is clear.":"No episodes found."}</h3><p>{view==="overview"?"There are no editorial decisions awaiting review.":"Import or create an episode to begin."}</p></div>}
+     </div>
+     {view==="overview"&&<div className="bottom-grid"><div className="info-card"><div className="info-icon"><Sparkles size={19}/></div><h3>One creative universe. Infinite possibilities.</h3><p>The Late Bloom is imported from Airtable and safely held in private draft/review states.</p><button className="text-link" onClick={()=>setView("episodes")}>Explore catalog <ArrowRight size={16}/></button></div>
+       <div className="info-card"><div className="info-icon"><GitBranch size={19}/></div><h3>Your foundation is connected.</h3><p>GitHub holds versioned migrations, Supabase holds production data, and approvals require authorization.</p><span className="small-tag"><span className="live-dot"/> Security baseline active</span></div></div>}
+   </div>}
+   {reviewing&&<ReviewDialog episode={reviewing} close={()=>setReviewing(null)} submitted={refresh}/>}
+ </Shell>;
+}
+
+export default function App(){
+ const [session,setSession]=useState<Session|null>(null);
+ const [checking,setChecking]=useState(true);
+ useEffect(()=>{
+   if(!supabase){setChecking(false);return;}
+   supabase.auth.getSession().then(({data})=>{setSession(data.session);setChecking(false)});
+   const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,newSession)=>setSession(newSession));
+   return()=>subscription.unsubscribe();
+ },[]);
+ if(!configured)return <div className="config-page"><LockKeyhole size={30}/><h1>Backend connection required</h1><p>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in the local environment or hosting build settings.</p></div>;
+ if(checking)return <div className="boot-screen"><span className="boot-logo">T</span><p>INITIALIZING CONTROL CENTER</p></div>;
+ return session?<Dashboard session={session} onLogout={()=>void supabase?.auth.signOut()}/>:<SignIn onAuthenticated={()=>{}}/>;
+}
