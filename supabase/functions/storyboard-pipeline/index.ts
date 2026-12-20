@@ -68,7 +68,7 @@ function shouldAppear(name:string,scene:string){
  // Canonical entity names are controlled by the studio, not by the prompt.
  if(n.includes("marcus"))terms=["marcus","reed"];
  if(n.includes("della")&&n.includes("price"))terms=["della","price"];
- if(n.includes("nana")&&n.includes("june"))terms=["nana","june","grandma"];
+ if(n.includes("nana")&&n.includes("june"))terms=["nana","june"]; // A text message from Grandma is not an on-screen character.
  if(n.includes("tre")&&n.includes("vance"))terms=["tre vance"];
  if(n.includes("lenny"))terms=["lenny","big bird"];
  const normalized=" "+scene.toLowerCase().replace(/[^a-z\s]/g," ").replace(/\s+/g," ")+" ";
