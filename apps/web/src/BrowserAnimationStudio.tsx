@@ -131,7 +131,9 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
  const [captionsOn,setCaptionsOn]=useState(true);
  const [soundFile,setSoundFile]=useState<File|null>(null);
  const [voiceLibrary,setVoiceLibrary]=useState<VoiceLibrary|null>(null);
- const [soundEffectsOn,setSoundEffectsOn]=useState(true);
+ const [soundEffectsOn,setSoundEffectsOn]=useState(false);
+ const [soundLevel,setSoundLevel]=useState(30);
+ const [voiceLevel,setVoiceLevel]=useState(100);
  const [cinematicMotion,setCinematicMotion]=useState(true);
  const [recorded,setRecorded]=useState<Blob|null>(null);
  const [recordedType,setRecordedType]=useState<"mp4"|"webm">("mp4");
@@ -168,18 +170,26 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    imageStream=canvas.captureStream(30);
    audio=new AudioContext();await audio.resume();
    const destination=audio.createMediaStreamDestination();
-   // Original low-volume ambient score. Spoken dialogue is NOT synthesized here.
-   const drone=audio.createOscillator();drone.type="sine";drone.frequency.value=55;
-   const amp=audio.createGain();amp.gain.value=.022;
-   drone.connect(amp).connect(destination);drone.start();
+   // No continuous oscillator: the old 55 Hz drone caused undesirable background hum.
+   const soundBus=audio.createGain();soundBus.gain.value=soundLevel/100;
+   soundBus.connect(destination);
+   const voiceBus=audio.createGain();voiceBus.gain.value=voiceLevel/100;
+   voiceBus.connect(destination);
    const renderVoiceLibrary=await voiceRequest(episodeId).catch(()=>null);
    const approvedVoices=(renderVoiceLibrary?.assets??[]).filter(a=>a.status==="approved"&&a.signed_url);
    const decoded:Array<{at:number;buffer:AudioBuffer;who:string}>=[];
    for(const cue of renderVoiceLibrary?.cues??[]){
     const asset=approvedVoices.find(a=>a.cue_key===cue.key);
     if(!asset?.signed_url)continue;
-    const response=await fetch(asset.signed_url);
-    if(!response.ok)throw Error("Approved voice for "+cue.who+" could not be loaded; refresh voice library.");
+    let response=await fetch(asset.signed_url,{cache:"no-store"});
+    if(!response.ok){
+     // Like storyboard links, approved voice URLs expire while the studio remains open.
+     const renewed=await voiceRequest(episodeId);
+     const fresh=renewed.assets.find(a=>a.id===asset.id&&a.status==="approved");
+     if(!fresh?.signed_url)throw Error("Approved voice for "+cue.who+" is no longer available.");
+     response=await fetch(fresh.signed_url,{cache:"no-store"});
+    }
+    if(!response.ok)throw Error("Approved voice for "+cue.who+" could not be loaded (HTTP "+response.status+").");
     const buffer=await audio.decodeAudioData(await response.arrayBuffer());
     decoded.push({at:cue.at,buffer,who:cue.who});
    }
@@ -203,8 +213,8 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const begin=performance.now();
    recorder.start(1000);
    const origin=audio.currentTime+.08;
-   if(soundEffectsOn)scheduleSceneSounds(audio,destination,origin);
-   scheduleVoiceAudio(audio,destination,decoded,origin);
+   if(soundEffectsOn)scheduleSceneSounds(audio,soundBus,origin);
+   const placements=scheduleVoiceAudio(audio,voiceBus,decoded,origin);
    await new Promise<void>((resolve,reject)=>{
     const frame=(now:number)=>{
      if(document.visibilityState!=="visible"){reject(Error("Keep this browser tab visible during recording; recording was interrupted."));return}
@@ -220,7 +230,8 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const blob=await finished;
    setRecorded(blob);setRecordedType(fmt.extension);
    setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return URL.createObjectURL(blob)});
-   setNotice("Browser render complete with "+decoded.length+" approved character voice line(s) and "+(soundEffectsOn?"procedural sound effects":"sound effects disabled")+". Review the video before saving. "+(fmt.extension==="webm"?"This browser produced WebM; release QA requires MP4.":"MP4 master candidate created.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue still needs generation/approval.":""));
+   const overlap=placements.some((p,i)=>i>0&&p.at<placements[i-1].at+placements[i-1].duration-.02);
+   setNotice("New clean-mix draft ready with "+decoded.length+" approved character line(s). Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
   }catch(e){
    if(recorder?.state==="recording")recorder.stop();
    setError(e instanceof Error?e.message:String(e));
@@ -237,8 +248,8 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const mime=recordedType==="mp4"?"video/mp4":"video/webm";
    const init=await workflow("POST",episodeId,{action:"init_upload",episode_id:episodeId,
     role:"master_video",mime_type:mime,size_bytes:recorded.size,
-    name:"The Tryout — Browser Motion-Comic Draft",
-    source:"manual",license_note:"Browser-rendered motion-comic of owner-approved fictional storyboard frames; original simple synthesized ambient tone. Requires dialogue, quality and rights review."});
+    name:"The Tryout — Clean Dialogue Mix Draft",
+    source:"manual",license_note:"Browser-rendered cinematic motion-comic of owner-approved original frames and individually approved voice clips. Clean audio bus with optional original synthesized SFX; human visual/audio rights and timing QA required."});
    if(!init.upload)throw Error("Could not initialize private video upload");
    const result=await supabase.storage.from("production-private")
     .uploadToSignedUrl(init.upload.path,init.upload.token,recorded,{contentType:mime,upsert:false});
@@ -271,10 +282,20 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    <input type="checkbox" checked={cinematicMotion} onChange={e=>setCinematicMotion(e.target.checked)}/>
    Enhanced cinematic camera action (impact shake, tracking acceleration, speed trails)
   </label>
-  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
-   <input type="checkbox" checked={soundEffectsOn} onChange={e=>setSoundEffectsOn(e.target.checked)}/>
-   Generated original sound effects (timecard, foghorn, warehouse, stadium, whistle, football impacts, stopwatch, headset)
-  </label>
+  <div className="production-message" role="region" aria-label="Clean audio mix settings">
+   <strong>Clean dialogue mix · new</strong>
+   <p>No continuous electronic hum. Dialogue is prioritized with smoother fades and short pauses. Artificial effects start muted; turn them on only if they improve the scene.</p>
+   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
+    <input type="checkbox" checked={soundEffectsOn} onChange={e=>setSoundEffectsOn(e.target.checked)}/>
+    Add subtle original scene effects (optional)
+   </label>
+   <label className="field-label" htmlFor="voice-level">VOICE VOLUME · {voiceLevel}%</label>
+   <input id="voice-level" type="range" min="40" max="100" step="5" value={voiceLevel}
+    onChange={e=>setVoiceLevel(Number(e.target.value))} style={{width:"100%"}}/>
+   {soundEffectsOn&&<><label className="field-label" htmlFor="sound-level">SOUND EFFECTS VOLUME · {soundLevel}%</label>
+    <input id="sound-level" type="range" min="0" max="70" step="5" value={soundLevel}
+     onChange={e=>setSoundLevel(Number(e.target.value))} style={{width:"100%"}}/></>}
+  </div>
   <p className="muted">Approved dialogue lines available for the next render: <strong>{voiceLibrary?.cues.filter(c=>voiceLibrary.assets.some(a=>a.cue_key===c.key&&a.status==="approved")).length??0} / {voiceLibrary?.cues.length??9}</strong>.
    The renderer automatically places approved character voices at screenplay timestamps. This draft can be rendered without voices for testing.</p>
   <label className="field-label" htmlFor="episode-audio">OPTIONAL ADDITIONAL MUSIC / DIALOGUE TRACK</label>
