@@ -204,7 +204,8 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
      onClick={prepare}>{busy==="prepare"?"Preparing…":"Prepare storyboard from approved script · Free"}</button>
     <p className="production-tip">Preparing creates a free, versioned panel for each screenplay scene. It does not render images, change the script, or approve a design.</p>
     <div className="storyboard-manual-upload">
-     <p className="eyebrow">IMPORT A SIX-PANEL STORYBOARD SHEET · FREE</p>
+     <h2 style={{margin:"8px 0 12px"}}>Import a six-panel storyboard sheet — Free</h2>
+     <p className="production-tip">STEP 1: Keep the panel arrangement at 3 columns × 2 rows for the provided six-scene sheet. STEP 2: Choose the downloaded image using the button below. STEP 3: Import all six panels for private review.</p>
      <p className="muted">Bring in a six-scene contact sheet created in ChatGPT or another image editor. Your browser cuts it into six individual panels and saves them directly in the private Storyboard Pipeline. No desktop software needed, no paid generation request. All six frames must still be in Draft status.</p>
      <label className="field-label" htmlFor="storyboard-sheet-layout">PANEL ARRANGEMENT</label>
      <select id="storyboard-sheet-layout" value={sheetLayout}
@@ -212,8 +213,20 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
       <option value="columns3">3 columns × 2 rows (left to right, top to bottom)</option>
       <option value="columns2">2 columns × 3 rows (left to right, top to bottom)</option>
      </select>
-     <input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Six-panel storyboard contact sheet"
-      onChange={e=>setSheetFile(e.target.files?.[0]??null)}/>
+     <div style={{border:"1px solid #4e6863",borderRadius:10,padding:16,margin:"14px 0",background:"#0c191e"}}>
+      <p className="eyebrow">STEP 2 / SELECT YOUR STORYBOARD IMAGE</p>
+      <label htmlFor="storyboard-contact-sheet-file" className="secondary" style={{
+       display:"inline-flex",alignItems:"center",justifyContent:"center",cursor:"pointer",
+       padding:"13px 20px",border:"1px solid #7caa9b",borderRadius:7,fontWeight:800
+      }}>Choose six-panel image from your computer</label>
+      <input id="storyboard-contact-sheet-file" type="file" accept="image/png,image/jpeg,image/webp"
+       aria-label="Choose six-panel storyboard image" style={{position:"absolute",width:1,height:1,opacity:0,overflow:"hidden"}}
+       onChange={e=>setSheetFile(e.target.files?.[0]??null)}/>
+      <p className="muted" aria-live="polite" style={{marginTop:12}}>
+       {sheetFile?"Selected: "+sheetFile.name:"No image selected yet. First download the six-panel image from ChatGPT, then choose that file here."}
+      </p>
+     </div>
+     <p className="eyebrow">STEP 3 / SAVE SIX FRAMES</p>
      <button className="primary" disabled={!sheetFile||Boolean(busy)||episodeShots.length!==6||
        episodeShots.some(s=>s.status!=="draft"||!!s.asset_id||!!s.job_id||!!s.missing_references?.length||!!s.dependency_error)}
       onClick={()=>void importStoryboardSheet()}>
