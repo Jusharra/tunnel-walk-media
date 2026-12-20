@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import PublicSite from "./PublicSite";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -153,16 +154,48 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
  </Shell>;
 }
 
+// Single React app: the public website and /admin share this Supabase auth session.
 export default function App(){
  const [session,setSession]=useState<Session|null>(null);
  const [checking,setChecking]=useState(true);
+ const [path,setPath]=useState(window.location.pathname);
+ const navigate=useCallback((to:string)=>{
+   if(window.location.pathname!==to) window.history.pushState({}, "", to);
+   setPath(to);window.scrollTo({top:0,behavior:"instant"});
+ },[]);
+ useEffect(()=>{
+   const pop=()=>setPath(window.location.pathname);
+   window.addEventListener("popstate",pop);
+   return()=>window.removeEventListener("popstate",pop);
+ },[]);
  useEffect(()=>{
    if(!supabase){setChecking(false);return;}
-   supabase.auth.getSession().then(({data})=>{setSession(data.session);setChecking(false)});
-   const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,newSession)=>setSession(newSession));
+   supabase.auth.getSession().then(({data})=>{setSession(data.session);setChecking(false)}).catch(()=>setChecking(false));
+   const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,newSession)=>{
+     setSession(newSession);
+   });
    return()=>subscription.unsubscribe();
  },[]);
- if(!configured)return <div className="config-page"><LockKeyhole size={30}/><h1>Backend connection required</h1><p>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in the local environment or hosting build settings.</p></div>;
- if(checking)return <div className="boot-screen"><span className="boot-logo">T</span><p>INITIALIZING CONTROL CENTER</p></div>;
- return session?<Dashboard session={session} onLogout={()=>void supabase?.auth.signOut()}/>:<SignIn onAuthenticated={()=>{}}/>;
+ const [isAdmin,setIsAdmin]=useState(false);
+ useEffect(()=>{
+   let cancelled=false;
+   if(!session || !supabase){setIsAdmin(false);return;}
+   supabase.from("admin_members").select("role").eq("user_id",session.user.id)
+    .maybeSingle().then(({data,error})=>{if(!cancelled)setIsAdmin(Boolean(data&&!error));});
+   return()=>{cancelled=true;};
+ },[session]);
+ if(checking) return <div className="boot-screen"><span className="boot-logo">T</span><p>INITIALIZING TUNNEL WALK</p></div>;
+ const inAdmin=path==="/admin"||path.startsWith("/admin/");
+ const onLogin=path==="/login";
+ if(inAdmin){
+   if(!configured)return <div className="config-page"><LockKeyhole size={30}/><h1>Backend connection required</h1><p>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in your deployment.</p></div>;
+   if(!session) return <SignIn onAuthenticated={()=>navigate("/admin")}/>;
+   return <Dashboard session={session} onLogout={async()=>{await supabase?.auth.signOut();navigate("/");}}/>;
+ }
+ if(onLogin){
+   if(!configured)return <div className="config-page"><LockKeyhole size={30}/><h1>Sign-in unavailable</h1><p>Backend connection has not been configured.</p><button className="secondary" onClick={()=>navigate("/")}>Back to website</button></div>;
+   if(session) return <div className="login-page"><div className="login-card"><p className="eyebrow">WELCOME BACK</p><h1>You're signed in.</h1><p className="muted">{session.user.email}</p><div className="row-actions">{isAdmin&&<button className="primary" onClick={()=>navigate("/admin")}>Open Control Center <ArrowRight size={16}/></button>}<button className="secondary" onClick={()=>navigate("/")}>Go to website</button><button className="secondary" onClick={()=>void supabase?.auth.signOut()}>Sign out</button></div></div></div>;
+   return <SignIn onAuthenticated={()=>navigate("/admin")}/>;
+ }
+ return <PublicSite path={path} navigate={navigate} signedIn={Boolean(session)} isAdmin={isAdmin} signOut={async()=>{await supabase?.auth.signOut();navigate("/");}}/>;
 }
