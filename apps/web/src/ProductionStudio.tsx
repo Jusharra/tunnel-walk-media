@@ -4,7 +4,7 @@ import MediaStudio from "./MediaStudio";
 import ProviderHealth from "./ProviderHealth";
 import type {Episode} from "./lib/supabase";
 type Job={id:string;episode_id:string;job_type:string;run_mode:string;state:string;output_text:string|null;error_details:string|null;created_at:string;result?:{quality_status?:string;quality_reason?:string;stop_reason?:string}|null};
-type Settings={ai_enabled:boolean;provider_ready:boolean;text_provider?:string;text_model?:string};
+type Settings={ai_enabled:boolean;provider_ready:boolean;text_provider?:string;text_model?:string;can_authorize_script_retry?:boolean;pilot_max_text_jobs?:number;daily_estimated_usd?:number;monthly_estimated_usd?:number;max_job_estimated_usd?:number};
 async function request(method:"GET"|"POST",body?:object){
  if(!supabase)throw Error("Backend unavailable");
  const {data,error}=await supabase.functions.invoke("production-engine",{method,...(body?{body}:{})});
@@ -36,6 +36,18 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
    try{const r=await request("POST",{action:"execute",job_id:job.id});if(r.job)setSelected(r.job);setMessage(r.job?.result?.quality_status==="incomplete"?"Output was truncated and is flagged for revision. Nothing was published.":"Output saved. Nothing was published or changed in the episode.");await refresh()}
    catch(e){setError(e instanceof Error?e.message:String(e));await refresh()}finally{setBusy("")}
  }
+ const retryNeeded=jobs.some(j=>j.job_type==="script_draft"&&j.run_mode==="anthropic_text"&&j.result?.quality_status==="incomplete");
+ const showRetryAuthorization=retryNeeded&&settings?.can_authorize_script_retry&&settings?.pilot_max_text_jobs===2;
+ async function authorizeRetry(){
+   setBusy("authorize");setError("");setMessage("");
+   try{
+     const r=await request("POST",{action:"authorize_script_retry",confirm_extra_estimated_usd:0.5}) as {authorized?:boolean};
+     if(!r.authorized)throw Error("Authorization was not recorded");
+     setMessage("One additional Claude script attempt authorized. Queue and Run it manually; no generation has started.");
+     await refresh();
+   }catch(e){setError(e instanceof Error?e.message:String(e))}
+   finally{setBusy("")}
+ }
  const ready=Boolean(settings?.ai_enabled&&settings?.provider_ready);
  const formatState=(job:Job)=>job.result?.quality_status==="incomplete"?"Incomplete — review blocked":job.state.replaceAll("_"," ");
  const pilot=episodes.find(e=>e.title==="The Tryout");
@@ -46,6 +58,13 @@ export default function ProductionStudio({episodes}:{episodes:Episode[]}){
  <label className="field-label" htmlFor="episode-select">EPISODE</label><select id="episode-select" value={episodeId} onChange={e=>setEpisodeId(e.target.value)}>{episodes.map(e=><option key={e.id} value={e.id}>EP {e.episode_number} · {e.title}</option>)}</select>
  <label className="field-label" htmlFor="task-select">TASK</label><select id="task-select" value={type} onChange={e=>setType(e.target.value)}>{tasks.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
  <label className="field-label" htmlFor="mode-select">MODE</label><select id="mode-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="prompt_preview">Creative brief · no external AI charge</option><option value="anthropic_text" disabled={!ready||episodeId!==pilot?.id||!pilotApproved}>Claude Opus 5.5 script draft · {ready?"ready":"disabled"}</option></select>
+ {showRetryAuthorization&&<div className="production-message" role="region" aria-label="Authorize one additional Claude attempt">
+  <strong>Next step: complete The Tryout script</strong>
+  <p>The two Claude pilot attempts were used, and the latest script is incomplete. To allow one more manually executed attempt, authorize an additional <strong>$0.50 estimated</strong> job and raise the application's daily estimate cap from <strong>$1.00 to $1.50</strong>. The monthly cap stays $2.00. These are estimates, not hard Anthropic billing limits.</p>
+  <button className="secondary" disabled={Boolean(busy)} onClick={()=>void authorizeRetry()}>{busy==="authorize"?"Authorizing…":"Authorize one more Claude script attempt (estimated $0.50)"}</button>
+  <p>Authorizing changes the pilot budget only. It does not queue, run, or automatically retry any paid job.</p>
+ </div>}
+ {retryNeeded&&settings?.pilot_max_text_jobs===3&&<div className="production-message">One additional Claude attempt is authorized. Select The Tryout / Script draft / Claude, then Queue and Run.</div>}
  <p className="production-tip">Outputs are saved separately and require review. For paid Claude testing, The Tryout must have story and production approvals. All other episodes stay in preview-only mode. This screen cannot publish or render video.</p>
  <button className="primary" disabled={!episodeId||Boolean(busy)} onClick={()=>void queue()}>{busy==="queue"?"Queuing…":"Queue Production Job"}</button></section>
  <section className="production-panel"><p className="eyebrow">02 / JOB QUEUE</p><h2>Recent jobs <span className="count-pill">{jobs.length}</span></h2>

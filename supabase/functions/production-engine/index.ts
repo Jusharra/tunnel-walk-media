@@ -190,12 +190,40 @@ Deno.serve(async(req:Request)=>{
       if(episodeId) query=query.eq("episode_id",episodeId);
       const {data,error}=await query;
       if(error)throw Error("Unable to list production jobs");
-      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,text_provider:"anthropic",text_model:ANTHROPIC_MODEL||null,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd}});
+      return reply(req,{jobs:data,production:{ai_enabled:cfg.ai_enabled===true,provider_ready:ready,text_provider:"anthropic",text_model:ANTHROPIC_MODEL||null,worker_enabled:cfg.worker_enabled===true, max_job_estimated_usd:cfg.max_job_estimated_usd, daily_estimated_usd:cfg.daily_estimated_usd,monthly_estimated_usd:cfg.monthly_estimated_usd,pilot_max_text_jobs:cfg.pilot_max_text_jobs,can_authorize_script_retry:who.role==="owner"}});
     }
     if(req.method!=="POST") return reply(req,{error:"Method not allowed"},405);
     if(!["owner","editor","producer"].includes(who.role)) return reply(req,{error:"Production role required"},403);
     let input:Record<string,unknown>;
     try{input=await req.json();}catch{return reply(req,{error:"Invalid JSON"},400);}
+    if(input.action==="authorize_script_retry"){
+      if(who.role!=="owner")return reply(req,{error:"Owner role required to authorize additional estimated spending"},403);
+      if(input.confirm_extra_estimated_usd!==0.5) return reply(req,{error:"Explicit $0.50 estimated spending authorization required"},400);
+      if(!ready||cfg.ai_enabled!==true||cfg.pilot_mode!==true) return reply(req,{error:"Claude pilot is not active"},409);
+      const episodeId=String(cfg.pilot_episode_id??"");
+      const {data:ep}=await admin.from("episodes").select("id,stage").eq("id",episodeId).single();
+      if(ep?.stage!=="producing")return reply(req,{error:"The Tryout production approval required"},409);
+      const {data:history,error:hErr}=await admin.from("production_jobs")
+        .select("id,state,result,provider,estimated_cost_usd").eq("episode_id",episodeId)
+        .eq("job_type","script_draft").eq("run_mode","anthropic_text");
+      if(hErr)throw Error("Cannot check previous attempts");
+      const prior=history??[];
+      const incomplete=prior.some(j=>j.state==="needs_review"&&j.result?.quality_status==="incomplete");
+      const count=prior.filter(j=>["running","waiting_external","completed","needs_review","failed"].includes(j.state)).length;
+      if(!incomplete||count!==2||Number(cfg.pilot_max_text_jobs)!==2||Number(cfg.daily_estimated_usd)!==1)
+        return reply(req,{error:"Pilot status has changed; reload before authorization. No limit changed."},409);
+      const {data:updated,error:uErr}=await admin.from("app_settings").update({
+        value:{...cfg,pilot_max_text_jobs:3,daily_estimated_usd:1.5,max_output_tokens:3600}
+      }).eq("key","production_engine").select("value").single();
+      if(uErr||!updated)throw Error("Could not save authorization");
+      await admin.from("workflow_events").insert({
+        episode_id:episodeId,event_type:"script_retry_authorized",
+        detail:{actor:who.id,estimated_extra_usd:0.5,pilot_max_text_jobs:3,
+          daily_estimated_usd:1.5,monthly_estimated_usd:cfg.monthly_estimated_usd,
+          source:"explicit_owner_button_click"}
+      });
+      return reply(req,{authorized:true,estimated_extra_usd:0.5,pilot_max_text_jobs:3,daily_estimated_usd:1.5});
+    }
     if(input.action==="queue"){
       const episodeId=String(input.episode_id??"");
       const kind=input.kind as Kind;
