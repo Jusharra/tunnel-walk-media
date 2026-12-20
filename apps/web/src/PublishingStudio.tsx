@@ -1,4 +1,6 @@
-import {useEffect,useState} from "react";
+import {SocialKit} from "./SocialKit";
+import {supabase} from "./lib/supabase";
+import {useEffect,useState,useRef} from "react";
 import type {Episode} from "./lib/supabase";
 import {workflow} from "./WorkflowClient";
 import type {Artifact,ReleasePackage} from "./WorkflowClient";
@@ -14,7 +16,7 @@ const attestations={
  video_specs_confirmed:"I checked playback and video specs (MP4, H.264, 9:16, 1080 × 1920 and correct runtime).",
  audio_mix_checked:"I listened to the complete episode and checked dialogue, music levels and sound effects.",
  captions_checked:"I reviewed caption accuracy and accessibility.",
- thumbnail_checked:"I reviewed the intended YouTube thumbnail or accepted the auto-generated thumbnail.",
+ thumbnail_checked:"I reviewed the thumbnail or accepted the default artwork.",
  creator_reviewed:"I watched the complete final episode and verified the beginning, ending and continuity."
 };
 type Attestation=keyof typeof attestations;
@@ -30,13 +32,15 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
  const [pkg,setPkg]=useState<ReleasePackage|null>(null);
  const [form,setForm]=useState<typeof base>({...base});
  const [canEdit,setCanEdit]=useState(false);
- const [youtubeUrl,setYoutubeUrl]=useState("");
+ const [confirm,setConfirm]=useState(false);
  const [busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
  useEffect(()=>{if(!episodeId&&episodes.length)setEpisodeId(episodes.find(e=>e.title==="The Tryout")?.id??episodes[0].id)},[episodeId,episodes]);
+ const request=useRef(0);
  async function refresh(){
+  const token=++request.current;
   if(!episodeId)return;
   try{
-   const data=await workflow("GET",episodeId);
+   const data=await workflow("GET",episodeId);if(token!==request.current)return;
    setCurrent(data.episode?{title:data.episode.title,stage:data.episode.stage,version:data.episode.version}:null);
    setAssets(data.artifacts??[]);setPkg(data.release??null);
    setCanEdit(Boolean(data.permissions?.editor));
@@ -79,29 +83,32 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
   void submit("request",{action:"request_release_review",episode_id:episodeId},
    "Release review requested. Open Episode Studio and approve the release. Nothing has been uploaded.");
  }
- function markPublished(){
-  void submit("published",{action:"mark_published",episode_id:episodeId,
-    youtube_url:youtubeUrl.trim(),confirm_published:true},
-   "YouTube publishing link recorded. Episode marked published in Tunnel Walk Media.");
- }
- function copy(text:string,label:string){
-  void navigator.clipboard.writeText(text).then(()=>setNotice(label+" copied to clipboard."),
-    ()=>setError("Clipboard access unavailable; select and copy text manually."));
+ const episode=episodes.find(e=>e.id===episodeId);
+ const watchUrl="https://tunnel-walk-media.netlify.app/watch/"+(episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?"the-tryout":episodeId);
+ async function publishSite(){
+  if(!supabase||!current||!pkg||!confirm||!canEdit)return;
+  setBusy("website");setError("");setNotice("");
+  try{
+   const {error}=await supabase.rpc("publish_website_episode",{episode:episodeId,version_no:current.version,master:pkg.master_artifact_id});
+   if(error)throw Error(error.message);
+   setNotice("Published on Tunnel Walk Media.");setConfirm(false);
+   await refresh();window.dispatchEvent(new Event("tunnel-walk-episodes-changed"));
+  }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy("")}
  }
  return <div className="content-container pipeline-workspace">
   <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / DISTRIBUTION</p>
    <h1>Publishing Command Center.</h1>
-   <p className="subtitle">Prepare, inspect, approve and publish your episodes on YouTube without a paid AI API.</p>
+   <p className="subtitle">Publish on Tunnel Walk Media first. Prepare social posts separately.</p>
   </div><button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh release</button></div>
-  <div className="production-banner"><strong>MANUAL YOUTUBE STUDIO ROUTE</strong>
-   <span>No YouTube OAuth connection required</span><span>Release approval required</span>
-   <span>No automatic uploads</span></div>
+  <div className="production-banner"><strong>WEBSITE · PRIMARY</strong>
+   <span>No social account required</span><span>Release approval required</span>
+   <span>Optional social sharing</span></div>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
   <div className="production-panel">
    <label className="field-label" htmlFor="publish-episode">EPISODE</label>
-   <select id="publish-episode" value={episodeId}
-    onChange={e=>{setEpisodeId(e.target.value);setPkg(null);setError("");setNotice("")}}>
+   <select id="publish-episode" disabled={Boolean(busy)} value={episodeId}
+    onChange={e=>{setCurrent(null);setConfirm(false);setCanEdit(false);setForm({...base});setAssets([]);setEpisodeId(e.target.value);setPkg(null);setError("");setNotice("")}}>
     {episodes.map(e=><option key={e.id} value={e.id}>EP {e.episode_number} · {e.title}</option>)}
    </select>
    <p className="muted">Current stage: <strong>{current?.stage.replaceAll("_"," ")??"—"}</strong>
@@ -110,13 +117,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
   </div>
   <div className="production-grid">
    <section className="production-panel" data-tour="publishing-metadata">
-    <p className="eyebrow">01 / YOUTUBE METADATA</p><h2>Upload package</h2>
-    {episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"&&<div className="production-message">
-     <strong>Episode 1 publishing preparation</strong>
-     <p>A proposed title, description and tags have been prefilled for your review. The first upload is set to <strong>Private</strong>. Choose only the newly rendered, approved 50-second clean-dialogue MP4—not the original motion-comic draft. Nothing will be saved, approved or posted until you take the corresponding actions.</p>
-     {!assets.some(a=>a.role==="master_video"&&a.name.includes("Clean Dialogue Mix")&&a.status==="approved")&&
-      <p><strong>Waiting on final master:</strong> Save the latest render in Assets & Animation and approve that asset before preparing your release package.</p>}
-    </div>}
+    <p className="eyebrow">01 / WEBSITE RELEASE</p><h2>Episode package</h2>
     <label className="field-label" htmlFor="youtube-title">VIDEO TITLE (MAX 100)</label>
     <input id="youtube-title" maxLength={100} disabled={!editable} value={form.title}
      onChange={e=>setForm({...form,title:e.target.value})}/>
@@ -127,7 +128,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
     <label className="field-label" htmlFor="youtube-tags">TAGS (COMMA-SEPARATED)</label>
     <input id="youtube-tags" maxLength={500} disabled={!editable} value={form.tags}
      onChange={e=>setForm({...form,tags:e.target.value})}/>
-    <label className="field-label" htmlFor="youtube-visibility">INTENDED VISIBILITY</label>
+    <label className="field-label" htmlFor="youtube-visibility">YOUTUBE ONLY · OPTIONAL VISIBILITY</label>
     <select id="youtube-visibility" value={form.youtube_visibility} disabled={!editable}
      onChange={e=>setForm({...form,youtube_visibility:e.target.value as typeof form.youtube_visibility})}>
      <option value="private">Private (recommended for first test)</option>
@@ -142,7 +143,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
     <label className="field-label" htmlFor="youtube-thumbnail">THUMBNAIL (OPTIONAL)</label>
     <select id="youtube-thumbnail" value={form.thumbnail_artifact_id} disabled={!editable}
      onChange={e=>setForm({...form,thumbnail_artifact_id:e.target.value})}>
-     <option value="">Use YouTube-generated thumbnail</option>
+     <option value="">Use default artwork</option>
      {thumbs.map(a=><option key={a.id} value={a.id}>{a.name||"Approved thumbnail"}</option>)}
     </select>
     <p className="muted">No approved master yet? Upload and approve one in Asset & Animation Studio. You may use a fully manual video assembled in a local editor.</p>
@@ -174,38 +175,28 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
    </section>
   </div>
   <section className="production-panel pipeline-release" data-tour="publishing-release">
-   <p className="eyebrow">03 / RELEASE APPROVAL → YOUTUBE STUDIO</p><h2>Get Episode 1 posted</h2>
+   <p className="eyebrow">03 / WEBSITE PREMIERE</p><h2>Publish on Tunnel Walk Media</h2>
    <div className="pipeline-steps">
     <div><strong>A · QA</strong><p>Save the package and resolve every blocking QA check.</p></div>
     <div><strong>B · Authorize</strong><p>Request release approval, then approve it in Episode Studio.</p></div>
-    <div><strong>C · Upload</strong><p>Download your approved MP4, upload it to YouTube Studio, and use your saved metadata.</p></div>
-    <div><strong>D · Confirm</strong><p>Paste the real YouTube video URL below to record the published episode.</p></div>
+    <div><strong>C · Website</strong><p>Release the approved master directly to the episode archive.</p></div>
+    <div><strong>D · Share</strong><p>Optionally share on Instagram, Threads or YouTube.</p></div>
    </div>
    {editable&&pkg?.qa_status==="passed"&&<button className="primary pipeline-action"
     disabled={Boolean(busy)} onClick={requestReview}>Request explicit release approval</button>}
    {current?.stage==="awaiting_release_approval"&&
     <p className="production-message">Release review is pending. Go to Episode Studio and choose “Review release.” No upload will occur automatically.</p>}
    {current?.stage==="release_approved"&&<p className="production-message">
-    Release is approved. You may now upload the video manually through YouTube Studio.</p>}
+    Release approved. Confirm the public website premiere below.</p>}
    {selectedMaster?.signed_url&&<a className="secondary pipeline-action pipeline-link"
     href={selectedMaster.signed_url} rel="noreferrer" target="_blank">Download approved final video</a>}
-   <div className="pipeline-buttons">
-    <button className="secondary" disabled={!pkg} onClick={()=>copy(form.title,"Title")}>Copy YouTube title</button>
-    <button className="secondary" disabled={!pkg} onClick={()=>copy(form.description,"Description")}>Copy description</button>
-    <button className="secondary" disabled={!pkg} onClick={()=>copy(form.tags,"Tags")}>Copy tags</button>
-    <a className="secondary pipeline-link" target="_blank" rel="noreferrer" href="https://studio.youtube.com/">Open YouTube Studio</a>
-   </div>
-   {current?.stage==="release_approved"&&<div className="pipeline-published">
-    <label className="field-label" htmlFor="published-url">ACTUAL YOUTUBE VIDEO URL</label>
-    <input id="published-url" value={youtubeUrl} maxLength={220}
-     placeholder="https://www.youtube.com/watch?v=XXXXXXXXXXX" onChange={e=>setYoutubeUrl(e.target.value)}/>
-    <p className="muted">Only confirm after YouTube Studio shows the video uploaded and published with your intended visibility.</p>
-    <button className="primary pipeline-action" disabled={Boolean(busy)||!canEdit||youtubeUrl.trim().length<20}
-     onClick={markPublished}>Confirm published video and record link</button>
-   </div>}
-   {current?.stage==="published"&&pkg?.published_url&&
-    <p className="production-message">Episode published! <a href={pkg.published_url} target="_blank" rel="noreferrer">Open the YouTube video</a>.</p>}
-   <p className="production-tip">This application never uploads or publishes to YouTube automatically. Manual YouTube Studio uploads require no paid AI generation API. YouTube account eligibility, channel restrictions and publishing status must be checked in YouTube Studio itself.</p>
+   {current?.stage==="release_approved"&&canEdit&&<>
+    <label className="pipeline-checkbox"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/>Make the approved master for {current.title} publicly playable now.</label>
+    <button className="primary" disabled={!confirm||Boolean(busy)||!pkg} onClick={publishSite}>Publish to website</button>
+   </>}
+   {current?.stage==="published"&&<p className="production-message"><a href={watchUrl} target="_blank" rel="noreferrer">Watch on Tunnel Walk Media</a></p>}
+   {pkg?.published_url?.startsWith("https://www.youtube.com/")&&<a href={pkg.published_url} target="_blank" rel="noreferrer">YouTube release</a>}
   </section>
+  {episode&&current&&<SocialKit key={episodeId} episode={episode} url={watchUrl} live={current.stage==="published"} metadata={[form.title,form.description,form.tags].join("\n\n")}/>}
  </div>;
 }

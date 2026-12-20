@@ -37,6 +37,8 @@ Only invite trusted Auth users; ensure each administrator has an explicit `admin
 
 ## Public website releases
 
-The on-site player reads the explicitly published catalog in `apps/web/src/Releases.tsx`. Add a unique slug and public video URL for each approved release, including website-only shorts. No YouTube URL or change to the private production workflow is required. Use the episode number only for episodes. Check /episodes and /watch/<slug> before deploying.
+Publishing Studio uses the current approved MP4 and release QA. Owners and editors confirm the website premiere after Episode Studio approval. The publish_website_episode RPC checks the actor, version, package, master and storage record. The public website_catalog RPC and storage read policy expose only website releases. Playback uses one-hour signed URLs. Episode 1 keeps its existing static URL.
 
-This repository and its history are public. Only add files separately cleared for public distribution. Keep drafts, private references and access-controlled collectibles out of Git and the public folder.
+Select optional Instagram, Threads or YouTube drafts after preparing the package. Download the text before leaving. Post manually after verifying website playback. When sharing from Instagram to Threads, check for a successful share before publishing a second post.
+
+This repository and its history are public. Keep drafts, private references and access-controlled collectibles out of Git and the public folder.

@@ -1,3 +1,4 @@
+import Cast from "./Cast";
 import { releases, ReleaseCard, Screening } from "./Releases";
 import { useEffect, useState } from "react";
 import { ArrowRight, ChevronRight, Compass, Film, LockKeyhole, LogIn, Menu, Play, Radio, Shield, Trophy, X, Zap } from "lucide-react";
@@ -5,21 +6,24 @@ import { supabase } from "./lib/supabase";
 import "@fontsource/barlow-condensed/latin-900.css";
 
 type Props = {path:string;navigate:(path:string)=>void;signedIn:boolean;isAdmin:boolean;signOut:()=>void};
-type PublicEpisode={id:string;title:string;episode_number:number;logline:string|null;published_at:string|null};
+type PublicEpisode={id:string;title:string;episode_number:number;logline:string|null;video_path:string};
 const destinations=[{name:"Football",slug:"football",status:"NOW BUILDING",mark:"01"},{name:"Basketball",slug:"basketball",status:"COMING SOON",mark:"02"},{name:"Motorsport",slug:"motorsport",status:"COMING SOON",mark:"03"},{name:"Combat Sports",slug:"combat",status:"COMING SOON",mark:"04"}];
 export default function PublicSite({path,navigate,signedIn,isAdmin,signOut}:Props){
  const [menu,setMenu]=useState(false),[episodes,setEpisodes]=useState<PublicEpisode[]>([]);
  const [loading,setLoading]=useState(true);
  const [fanPick,setFanPick]=useState<string|null>(null);
  const [playRequest,setPlayRequest]=useState("");
- const selected=releases.find(item=>path.replace(/\/$/,"")==="/watch/"+item.slug);
- const otherEpisodes=episodes.filter(ep=>!releases.some(r=>r.episodeNumber===ep.episode_number && ep.title.trim().toLowerCase()===r.title.toLowerCase()));
+ const catalog=[...releases,...episodes.map(ep=>({
+   slug:ep.id,series:"The Late Bloom",title:ep.title,episodeNumber:ep.episode_number,
+   summary:ep.logline??"",label:"EP "+ep.episode_number,poster:"/ironhawks.webp",portrait:true,
+   video:"",storagePath:ep.video_path
+ }))];
+ const selected=catalog.find(item=>path.replace(/\/$/,"")==="/watch/"+item.slug);
  const isFootball=path.startsWith("/sports/football")||path.startsWith("/originals/the-late-bloom");
  useEffect(()=>{
    let valid=true;
    if(!supabase){setLoading(false);return;}
-   supabase.from("episodes").select("id,title,episode_number,logline,published_at").eq("stage","published")
-   .order("episode_number",{ascending:true}).then(({data})=>{if(valid){setEpisodes((data??[]) as PublicEpisode[]);setLoading(false);}});
+   supabase.rpc("website_catalog").then(({data})=>{if(valid){setEpisodes((data??[]) as PublicEpisode[]);setLoading(false);}});
    return()=>{valid=false;};
  },[]);
  const go=(to:string)=>{navigate(to);setMenu(false)};
@@ -35,7 +39,7 @@ export default function PublicSite({path,navigate,signedIn,isAdmin,signOut}:Prop
      </nav>
      <div className="public-nav-actions">{isAdmin&&<button className="admin-link" onClick={()=>go("/admin")}><Shield size={14}/> CONTROL CENTER</button>}{signedIn?<button className="nav-signin" onClick={signOut}>SIGN OUT</button>:<button className="nav-signin" onClick={()=>go("/login")}><LogIn size={15}/> SIGN IN</button>}<button className="mobile-public-menu" aria-label="Toggle navigation" onClick={()=>setMenu(!menu)}>{menu?<X size={23}/>:<Menu size={23}/>}</button></div>
    </header>
-   {selected?<Screening key={selected.slug} item={selected} start={playRequest===selected.slug} back={()=>go("/episodes")}/>:path==="/"||path==="/home"?<><section className="cast-hero" aria-labelledby="arrival-title">
+   {loading&&!selected&&path.startsWith("/watch/")?<main className="interior-public">Loading episode…</main>:selected?<Screening key={selected.slug} item={selected} start={playRequest===selected.slug} back={()=>go("/episodes")}/>:path==="/"||path==="/home"?<><section className="cast-hero" aria-labelledby="arrival-title">
        <img className="cast-poster" src="/ironhawks.webp" alt="Marcus Reed in his number 34 jersey and Coach Della Price at the stadium entrance" fetchPriority="high"/>
        <div className="cast-intro">
          <p className="public-kicker">THE LATE BLOOM &nbsp; / &nbsp; SEASON 01</p>
@@ -69,14 +73,10 @@ export default function PublicSite({path,navigate,signedIn,isAdmin,signOut}:Prop
  <p>Marcus walks into an open tryout on almost no sleep. The prospects laugh. Coach Price isn't impressed. Then he finds daylight.</p>
  <div className="hero-actions"><button className="public-primary" onClick={()=>watch()}><Play size={17} fill="currentColor"/> WATCH EPISODE 1</button><button className="public-ghost" onClick={()=>go("/episodes")}>ALL EPISODES <ArrowRight size={16}/></button></div>
  </div></div>
- <section className="tw-cast-showcase"><span className="public-kicker">MEET THE WORLD</span><div className="tw-cast-grid">
- <article className="tw-cast-card"><span>PLAYER / 034</span><strong>MARCUS<br/>REED</strong><small>THE LATE BLOOM · RUNNING BACK</small></article>
- <article className="tw-cast-card"><span>COACH / 001</span><strong>DELLA<br/>PRICE</strong><small>THE ONE WHO SEES EVERYTHING</small></article>
- <article className="tw-cast-card"><span>THE TEAM / 001</span><strong>IRON<br/>HAWKS</strong><small>BAY CITY · NOTHING GIVEN</small></article>
- </div></section></>:
+ <Cast/></>:
     path==="/episodes"||path==="/episodes/"?<><h1>EPISODES<em>.</em></h1>
-      {releases.map(item=><ReleaseCard key={item.slug} item={item} watch={()=>watch(item)}/>)}
-      {loading?<p>Checking for other episodes…</p>:otherEpisodes.length>0&&<div className="public-episode-grid">{otherEpisodes.map(ep=><article className="published-episode" key={ep.id}><span>EP {String(ep.episode_number).padStart(2,"0")}</span><h2>{ep.title}</h2><p>{ep.logline}</p></article>)}</div>}</>:
+      {catalog.map(item=><ReleaseCard key={item.slug} item={item} watch={()=>watch(item)}/>)}
+      {loading?<p>Checking for other episodes…</p>:null}</>:
     path==="/originals"?<><h1>ORIGINALS.<br/><em>NO LIMITS.</em></h1><p>New fictional athletes, leagues, characters, and moments beyond the scoreboard.</p><div className="pub-feature-box"><span className="public-kicker">SEASON ONE</span><h2>THE LATE BLOOM</h2><p>Start with football's most unlikely comeback story.</p><button className="public-primary" onClick={()=>go("/originals/the-late-bloom")}>VIEW THE SERIES <ArrowRight size={16}/></button></div></>:
     path==="/about"?<><h1>MORE THAN<br/><em>THE GAME.</em></h1><p>We're building an independent home for original, multi-sport storytelling and next-generation fan experiences.</p><div className="pub-feature-box"><Trophy size={30}/><h2>EVERY SPORT. EVERY STORY.</h2><p>Football comes first. New universes and interactive experiences follow.</p></div></>:
     <><h1>OFF THE<br/><em>PLAYBOOK.</em></h1><p>This part of the network isn't available yet.</p><button className="public-primary" onClick={()=>go("/")}>BACK TO HOME <ArrowRight size={16}/></button></>}

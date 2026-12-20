@@ -91,3 +91,5 @@
 @media(max-width:950px){.pipeline-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){.pipeline-workspace .production-grid{grid-template-columns:1fr}
  .pipeline-steps{grid-template-columns:1fr}}
+
+.social-kit,.social-draft{margin-top:22px}.social-kit .pipeline-buttons,.social-kit .pipeline-checkbox{margin:16px 0;flex-wrap:wrap}.social-draft textarea{display:block;width:100%;margin-top:8px;line-height:1.5;padding:12px;background:#10191e;color:#f4f0eb;border:1px solid #596665;border-radius:8px}

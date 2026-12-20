@@ -21,18 +21,18 @@ const steps:GuideStep[]=[
  {page:"assets",target:'[data-tour="asset-import"]',heading:"Animate, add audio, assemble",
   text:"Assets & Animation accepts local scene clips, recordings, music, thumbnails and the final MP4. Export the assembly manifest and use the repository's offline FFmpeg helpers. Approve imported files before release.",
   action:"Open Assets & Animation"},
- {page:"publishing",target:'[data-tour="publishing-metadata"]',heading:"Prepare your YouTube upload",
+ {page:"publishing",target:'[data-tour="publishing-metadata"]',heading:"Prepare your website premiere",
   text:"Choose an approved MP4, add a title, description and optional thumbnail, confirm your rights and quality checks, save the package, then run free QA. This does not upload anything.",
   action:"Open Publishing Center"},
  {page:"publishing",target:'[data-tour="publishing-release"]',heading:"Approve, publish, record the link",
-  text:"When QA passes, request release approval. Approve in Episode Studio, then upload the MP4 manually in YouTube Studio. Paste the actual YouTube URL back into Publishing Center to finish. No paid AI API required.",
+  text:"When QA passes, request release approval. Approve in Episode Studio, then confirm publication on the website. Instagram, Threads and YouTube are optional.",
   action:"Finish the walkthrough"}
 ];
 const newItems=[
  {name:"Free-first production",detail:"Use locally created character art and storyboard panels instead of a paid image API."},
  {name:"Assets & Animation",detail:"Import videos, recorded audio and thumbnails. Export a local assembly manifest."},
  {name:"Offline production helpers",detail:"ComfyUI prompt runner, FFmpeg motion panels and video assembly scripts live in the GitHub repository."},
- {name:"Publishing Command Center",detail:"Prepare YouTube metadata, validate editorial QA and record an authorized release."},
+ {name:"Publishing Command Center",detail:"Prepare website releases and social drafts, validate editorial QA and record an authorized release."},
  {name:"Guided walkthrough",detail:"Follow a click-by-click tour and revisit it at any time from the top toolbar."}
 ];
 const tourVersion="tw-tour-v1";
@@ -128,7 +128,7 @@ export default function ProductionGuide({page,onPage,episodes,identity}:{
    results.push("Imported production assets: "+a.length+" · approved "+a.filter(x=>x.status==="approved").length);
    results.push("Approved final MP4: "+(a.some(x=>x.role==="master_video"&&x.status==="approved")?"ready":"missing"));
    results.push("Release QA: "+(status.release?.qa_status??"not run")+" · release stage "+(status.release?.stage??"not started"));
-   results.push("Published YouTube URL: "+(status.release?.published_url??"not recorded"));
+   results.push("Published URL: "+(status.release?.published_url??"not recorded"));
    setReady(results);
   }catch(e){setFailed(e instanceof Error?e.message:String(e))}
   finally{setLoading(false)}
@@ -171,7 +171,7 @@ export default function ProductionGuide({page,onPage,episodes,identity}:{
     {open==="news"?<>
      <div className="guide-eyebrow">TUNNEL WALK MEDIA · PRODUCT UPDATE</div>
      <h2>What's new in your studio</h2>
-     <p className="guide-lead">We've added a free-first production route from approved screenplay to a YouTube-ready release package.</p>
+     <p className="guide-lead">We've added a free-first production route from approved screenplay to a website premiere.</p>
      <div className="guide-updates">{newItems.map(x=><div key={x.name}><strong>{x.name}</strong><p>{x.detail}</p></div>)}</div>
      <div className="guide-actions"><button type="button" className="secondary" onClick={close}>Not now</button>
       <button type="button" className="primary" onClick={tour}>Show me around →</button></div>

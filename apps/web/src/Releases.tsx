@@ -1,3 +1,5 @@
+import {useEffect} from "react";
+import {supabase} from "./lib/supabase";
 import { useState } from "react";
 import { ArrowRight, Play } from "lucide-react";
 
@@ -8,6 +10,7 @@ type Release = {
   title: string;
   summary: string;
   video: string;
+  storagePath?: string;
   poster: string;
   portrait: boolean;
   episodeNumber?: number;
@@ -40,6 +43,15 @@ export function ReleaseCard({item,watch}:{item:Release;watch:()=>void}){
 
 export function Screening({item,back,start}:{item:Release;back:()=>void;start:boolean}){
   const [failed,setFailed]=useState(false);
+  const [url,setUrl]=useState(item.video);
+  useEffect(()=>{
+    let active=true;
+    if(item.storagePath&&supabase){
+      supabase.storage.from("production-private").createSignedUrl(item.storagePath,3600)
+        .then(({data,error})=>{if(active){if(error)setFailed(true);else setUrl(data.signedUrl)}});
+    }
+    return ()=>{active=false};
+  },[item.storagePath]);
   return <main className="screening" style={{backgroundImage:"linear-gradient(90deg,#080b0ded,#080b0dc4), url("+item.poster+")"}}>
     <div className="screen-info">
       <span className="public-kicker">{item.series} · {item.label}</span>
@@ -48,8 +60,8 @@ export function Screening({item,back,start}:{item:Release;back:()=>void;start:bo
       <button className="public-ghost" onClick={back}>ALL EPISODES <ArrowRight size={16}/></button>
     </div>
     <div className={item.portrait?"screen-video vertical":"screen-video"}>
-      <video controls playsInline autoPlay={start} preload="metadata" aria-label={item.title} src={item.video} onError={()=>setFailed(true)}/>
-      {failed && <p role="alert">Playback failed. <a href={item.video}>Open the video directly</a></p>}
+      <video controls playsInline autoPlay={start} preload="metadata" aria-label={item.title} src={url||undefined} onError={()=>setFailed(true)}/>
+      {failed && <p role="alert">Playback failed. <button className="public-ghost" onClick={()=>window.location.reload()}>Retry playback</button></p>}
     </div>
   </main>;
 }
