@@ -180,6 +180,7 @@ export default function CharacterDesignStudio(){
     {character?<><h2 className="character-heading">{character.name}</h2>
      <p className="muted">{character.role||"Fictional character"} · Canon v{character.canonical_version}</p>
      <p className="muted">Official visual reference: <strong>{approved?"Approved v"+approved.design_version:"Not yet approved"}</strong></p>
+     {character.metadata?.visual_reference_needs_revalidation===true&&<div className="error-box">Character canon changed; the prior visual approval was archived. Create and approve a fresh reference sheet to restore visual continuity.</div>}
      <label className="field-label" htmlFor="character-look">CANONICAL APPEARANCE</label>
      <textarea id="character-look" value={look} onChange={e=>setLook(e.target.value)}
       readOnly={!settings?.can_edit} maxLength={3500} rows={7}/>
