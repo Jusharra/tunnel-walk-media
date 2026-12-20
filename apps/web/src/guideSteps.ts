@@ -18,8 +18,8 @@ export function guideSteps(owner:boolean):Step[]{
     "Save the design brief. Upload artwork you can use or review the cost before generating it. Approve the reference you want to reuse.",
     "Check Assigned voice. Manage Voice opens Voice Studio for this character. Skip casting if the saved voice already fits."]},
   {page:"voices",heading:"Choose a recurring voice",intro:"Voice Studio lets you compare performances before assigning a voice to a character.",
-   tasks:["Select a character. Play Saved dialogue to hear recent auditions for free. For a free-plan test, use a built-in voice in My Voices.",
-    "Choose Compare A and Compare B. Listen to the free samples, then try the same line with Test dialogue. Owners confirm credits for new reads.",
+   tasks:["Select a character and open My Voices. Built-in voices support private tests on Free. Shared voices require paid API access even when saved.",
+    "Choose Compare A or B and enter a line. Choose Test dialogue and confirm a new read. Play Your dialogue or replay it later in Saved dialogue.",
     "Add a voice to My Voices if needed. Confirm usage rights and choose Assign A or B permanently. Auditions stay private. Record episode lines in Assets & Animation."]},
   {page:"network",heading:"Draft the episode and link its cast",intro:"The Episodes tab in Network Studio is where you write a synopsis and connect the people in the story.",
    tasks:["Choose Episodes, then + New episode or an existing draft. Check the series, episode number and title.",
@@ -57,7 +57,7 @@ export function guideSteps(owner:boolean):Step[]{
  ];
 }
 export const updates:{page:TourPage;title:string;copy:string}[]=[
- {page:"voices",title:"Replay saved dialogue",copy:"Select your character and play a recent private audition for free. Try built-in voices in My Voices and check the new error details if a read fails."},
+ {page:"voices",title:"Replay saved dialogue",copy:"Replay saved reads for free. My Voices now labels shared voices that require paid API access for new dialogue. Test dialogue checks the plan when available."},
  {page:"episodes",title:"Read the whole story",copy:"Choose Review story to compare the saved beats and complete script before you decide."},
  {page:"publishing",title:"Schedule a website premiere",copy:"After release approval, confirm a local time, reschedule or cancel. The website can premiere with the portal closed. Social drafts are yours to post manually."},
  {page:"characters",title:"One place to manage voices",copy:"Character Design shows the assigned voice. Manage Voice takes you directly to that character’s auditions."},

@@ -34,23 +34,25 @@ function validTake(a:any,cue:Line,version:number){
  return a.asset_version===version&&cue.key===p?.cue_key&&
   (!cue.speaker||!!cue.cast&&cue.speaker===p.entity_id&&cue.cast.id===p.voice_id&&p.line===cue.text);
 }
-async function provider(path:string,body?:unknown){
+const libraryLimit="Shared Voice Library voices need a paid ElevenLabs API plan for new dialogue, even in My Voices. Adding credits alone won’t unlock them.";
+async function provider(path:string,body?:unknown,timeout=65000){
  if(!key)throw Error("Add ELEVENLABS_API_KEY to Supabase Edge Function Secrets first.");
  const res=await fetch(modelUrl+path,{method:body?"POST":"GET",headers:{"xi-api-key":key,"Content-Type":"application/json"},
-  body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(65000)});
+  body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(timeout)});
  if(!res.ok){
   const payload=await res.json().catch(()=>null);
-  const detail=payload?.detail;
+  const detail=payload?.detail??payload?.error;
   // Only expose recognized causes and short provider codes, never raw responses or credentials.
   const code=String(detail?.status||detail?.code||payload?.code||"").toLowerCase();
-  const info=(code+" "+String(detail?.message??"")).toLowerCase();
-  const hint=/free (tier|plan|account)|subscription_required|paid plan|upgrade your|only available.*paid/.test(info)
-   ? "Plan restriction. For a private test, choose a built-in voice under My Voices. Shared library voices may require a paid plan."
+  const info=(code+" "+String(detail?.message??(typeof detail==="string"?detail:payload?.message??""))).toLowerCase();
+  const hint=/free[ _-](tier|plan|account|users?)|subscription_required|paid[ _-]plan|upgrade your|only available.*paid/.test(info)
+   ? "ElevenLabs requires a different plan for this request. "+(path.includes("text-to-speech")?libraryLimit:"Check subscription access.")
    :/quota|insufficient.*credit|credit_limit/.test(info)?"Credit limit reached. Check both workspace usage and the website key’s spending limit."
    :/missing_permissions|missing permission|insufficient_permissions/.test(info)?"This key lacks permission for "+(path.includes("text-to-speech")?"Text to Speech.":path.includes("/voices/add/")?"adding voices.":"reading voices.")
    :/invalid_api_key|invalid key|unauthenticated/.test(info)?"The website key was rejected. Check the Supabase secret."
    :/voice_not_found|voice_not_available|voice_not_allowed/.test(info)?"Voice unavailable. Check access in My Voices or choose another voice."
    :/unusual_activity|detected_unusual|suspicious/.test(info)?"ElevenLabs has restricted this request. Check your account notices or contact ElevenLabs support."
+   :res.status===402?"ElevenLabs declined this request for billing or plan access. Check the API subscription for the workspace connected to this site."
    :res.status===429?"Too many requests. Wait before trying again.":"Request declined. Check the provider dashboard for details.";
   throw Error("ElevenLabs HTTP "+res.status+(/^[a-z_]{3,55}$/.test(code)?" ("+code+")":"")+". "+hint);
  }
@@ -84,6 +86,19 @@ function profile(v:any){
   tags:[tags.gender,tags.age,tags.accent,tags.descriptive].filter(t=>typeof t==="string").map(t=>t.replaceAll("_"," ")),
   rate:typeof v.rate==="number"?v.rate:null};
 }
+// My Voices mixes built-ins, owned voices and saved copies of shared voices.
+async function communityIds(voices:any[]){
+ const ids=voices.filter(v=>v.category!=="premade"&&v.is_owner!==true).map(v=>v.voice_id);
+ const community=new Set<string>();
+ if(!ids.length)return community;
+ const query=new URLSearchParams({voice_type:"community",page_size:"20"});
+ for(const id of ids)query.append("voice_ids",id);
+ try{
+  const page=await (await provider("/v2/voices?"+query,undefined,3500)).json();
+  for(const v of page.voices)if(v.category==="professional"&&v.is_owner!==true)community.add(v.voice_id);
+ }catch{/* A metadata lookup must never hide My Voices. */}
+ return community;
+}
 async function browse(req:Request,input:any){
  const shared=input.action==="discover";
  const query=new URLSearchParams({page_size:"20"});
@@ -98,11 +113,14 @@ async function browse(req:Request,input:any){
   query.set("language","en");
   query.set("sort","trending");
   const data=await (await provider("/v1/shared-voices?"+query)).json();
-  return send(req,{voices:data.voices.map(profile),next:data.has_more?String(page+1):null});
+  return send(req,{voices:data.voices.map((v:any)=>({...profile(v),library:true})),next:data.has_more?String(page+1):null});
  }
  if(input.next)query.set("next_page_token",String(input.next).slice(0,800));
  const data=await (await provider("/v2/voices?"+query)).json();
- return send(req,{voices:data.voices.map(profile),next:data.has_more?data.next_page_token:null});
+ const community=await communityIds(data.voices);
+ const voices=data.voices.map((v:any)=>({...profile(v),library:v.is_library_voice===true||
+   community.has(v.voice_id)||(v.is_owner===false&&v.category==="professional"&&!!v.sharing?.original_voice_id)}));
+ return send(req,{voices,next:data.has_more?data.next_page_token:null});
 }
 async function audition(req:Request,input:any,entity:string,actor:string){
  const text=String(input.text??"").trim();
@@ -122,7 +140,17 @@ async function audition(req:Request,input:any,entity:string,actor:string){
  if(error)throw Error("Unable to check saved auditions");
  if(prior?.value?.ready)return await signed(true);
  if(prior)return send(req,{error:"This read is pending. Check ElevenLabs history before retrying."},409);
- if(input.action==="replay")return send(req,{url:null});
+ if(input.action==="replay"){
+  // Check only after a cache miss. Restricted speech keys may lack user-read access.
+  // This is advisory only. ElevenLabs enforces access on every generation.
+  if(input.library===true){
+   let tier="";
+   try{tier=(await (await provider("/v1/user/subscription",undefined,3500)).json()).tier}
+   catch{/* Explicitly warn before confirmation if the key cannot read the plan. */}
+   return send(req,{url:null,plan:tier==="free"?"free":tier?"paid":"unknown"});
+  }
+  return send(req,{url:null});
+ }
  if(!key||input.confirm_paid_request!==true)return send(req,{error:"Confirm the credit charge first."},403);
  const audit={actor,entity,id,characters:text.length,started:Date.now()};
  const {error:busy}=await db.from("app_settings").insert({key:lock,value:audit});

@@ -6,13 +6,14 @@ import "./voice-studio.css";
 
 type Person={id:string;name:string;role:string|null;lines:string[]};
 type Read={id:string;name:string;characters:number;started:number;url:string};
-type Voice={category?:string;id:string;name:string;tags:string[];description:string;preview:string|null;owner:string|null;rate:number|null};
+type Voice={library?:boolean;category?:string;id:string;name:string;tags:string[];description:string;preview:string|null;owner:string|null;rate:number|null};
 type Filter={search:string;gender:string;age:string};
 type Page={voices:Voice[];next:string|null};
 type Roster={people:Person[];owner:boolean;can_edit:boolean;configured:boolean};
 type Slot=Voice|null;
 const letters=["A","B"];
 const empty:Filter={search:"",gender:"",age:""};
+const voiceType=(v:Voice)=>v.category==="premade"?"Built-in · ":v.library?"Shared · Paid API required · ":"";
 const library="https://elevenlabs.io/app/voice-library";
 async function call<T>(action:string,entity_id?:string,params:Record<string,unknown>={}):Promise<T>{
  if(!supabase)throw Error("Sign in to use the studio.");
@@ -139,13 +140,24 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
  function read(v:Voice){
   const voice=added[v.id]??v.id;
   void run("Checking for a saved read…",async()=>{
-   const params={id:voice,text:activeLine};
-   const cached=await call<{url:string|null}>("replay",id,params);
+   const params={id:voice,text:activeLine,library:!!v.library};
+   const cached=await call<{url:string|null;plan?:"free"|"paid"|"unknown"}>("replay",id,params);
    let url=cached.url;
    if(!url){
-    if(!window.confirm("Use ElevenLabs credits for one private read by "+v.name+"?\n\n“"+activeLine+"”\n\n"+activeLine.length+" characters will be sent. Voice rates may vary. This does not change the cast or publish audio."))return;
+    if(cached.plan==="free")throw Error(v.name+" is a shared voice. The connected ElevenLabs workspace is on Free. New dialogue needs a paid API plan, even in My Voices. No credits were used.");
+    const warning=v.library&&cached.plan!=="paid"?"Voice Studio couldn’t verify the API plan. This shared voice requires paid API access. If you’re on Free, cancel here.\n\n":"";
+    if(!window.confirm(warning+"Use ElevenLabs credits for one private read by "+v.name+"?\n\n“"+activeLine+"”\n\n"+activeLine.length+" characters will be sent. Voice rates may vary. This does not change the cast or publish audio."))return;
     setTask("Generating a private read…");
-    url=(await call<{url:string}>("audition",id,{...params,label:v.name,confirm_paid_request:true})).url;
+    try{
+     url=(await call<{url:string}>("audition",id,{...params,label:v.name,confirm_paid_request:true})).url;
+    }catch(e){
+     const reason=message(e);
+     if(reason.startsWith("ElevenLabs HTTP 402")){
+      const hint=reason.replace(/^ElevenLabs HTTP 402( \([a-z_]+\))?\. /,"");
+      throw Error(v.name+" · "+hint+" No new read was saved.");
+     }
+     throw e;
+    }
    }
    if(!cached.url)void getHistory().catch(()=>{});
    keep(old=>({...old,[keyFor(v)]:url!}));
@@ -157,7 +169,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
   void run("Adding to My Voices…",async()=>{
    const r=await call<{added:string}>("add_voice",id,{id:v.id,library_owner:v.owner,name:v.name,confirm_add:true});
    remember(old=>({...old,[v.id]:r.added}));
-   say(v.name+" was added to My Voices.");
+   say(v.name+" was added to My Voices. Shared voices still require paid API access for dialogue.");
   });
  }
  function assign(v:Voice){
@@ -187,7 +199,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
    <section className="vs-box vs-browser">
     <div className="vs-tabs">{["Voice Library","My Voices"].map((label,i)=>
      <button key={label} aria-pressed={shared===(i===0)} onClick={()=>changeSource(i===0)}>{label}</button>)}</div>
-    <p>{shared?"Free samples from the wider English catalog. For free-plan dialogue tests, open My Voices and choose a built-in voice.":"Your account voices and ElevenLabs defaults. Free-plan auditions are for personal testing only."}</p>
+    <p>{shared?"Free samples from the wider English catalog. For free-plan dialogue tests, open My Voices and choose a built-in voice.":"My Voices includes saved shared voices. On Free, choose a built-in voice for a private test."}</p>
     <form onSubmit={e=>{e.preventDefault();void search(shared,filters)}}>
      <div className="vs-query"><input aria-label="Search voices" type="search" placeholder="Name, style or accent" maxLength={100} value={filters.search} onChange={e=>edit({...filters,search:e.target.value})}/>
      <button className="vs-main" aria-label="Search" disabled={loading}><Search size={17}/></button></div>
@@ -206,7 +218,7 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
     </form>
     <div className="vs-results" ref={results}>
      {rows.map(v=><div key={v.id} className="vs-result">
-      <strong>{v.name}</strong><small>{v.category==="premade"?"Built-in · ":""}{v.tags.join(" · ")}</small>
+      <strong>{v.name}</strong><small>{voiceType(v)}{v.tags.join(" · ")}</small>
       {sample(v)}
       <div className="vs-pair">{letters.map((s,i)=><button key={s} disabled={busy} aria-pressed={slots[i]?.id===v.id} onClick={()=>select(v,i)}>{slots[i]?.id===v.id?"✓ In ":"Compare "}{s}</button>)}</div>
      </div>)}
@@ -230,10 +242,11 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
      <div className="vs-between"><span className="vs-letter">{letters[i]}</span>
       {v&&<button aria-label={"Clear "+letters[i]} disabled={busy} onClick={()=>select(null,i)}><X size={15}/></button>}</div>
      {!v?<p>Choose Compare {letters[i]} on a voice to place it here.</p>:<>
-      <h3>{v.name}</h3><small>{v.category==="premade"?"Built-in · ":""}{v.tags.join(" · ")}</small>
+      <h3>{v.name}</h3><small>{voiceType(v)}{v.tags.join(" · ")}</small>
       {v.description&&<details><summary>Voice profile</summary><p>{v.description}</p></details>}
       <span className="eyebrow">Free sample</span>{sample(v)}
       {owner&&<>
+       {v.library&&<p>Free sample. New dialogue requires a paid ElevenLabs API plan, even in My Voices. <a href="https://elevenlabs.io/pricing/api" target="_blank" rel="noreferrer">Check API plans</a></p>}
        {v.rate!=null&&v.rate!==1&&<small>Check this voice’s custom credit rate in ElevenLabs.</small>}
        <button className="vs-main" disabled={busy||!activeLine} onClick={()=>read(v)}>{takes[keyFor(v)]?"Reload saved read":"Test dialogue"}</button>
        {takes[keyFor(v)]&&<><span className="eyebrow">Your dialogue</span><audio controls key={takes[keyFor(v)]} src={takes[keyFor(v)]} aria-label={"Dialogue by "+v.name}/></>}
