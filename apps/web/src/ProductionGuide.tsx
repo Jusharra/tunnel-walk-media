@@ -114,13 +114,14 @@ export default function ProductionGuide({page,onPage,episodes,identity}:{
     workflow("GET",ep.id)
    ]);
    if(characterError)throw Error("Character lookup failed: "+characterError.message);
-   const approvedReferences=(characters?.designs??[] as Array<{status:string}>).filter(x=>x.status==="approved").length;
+   const designs=(characters?.designs??[]) as Array<{status:string}>;
+   const approvedReferences=designs.filter((x:{status:string})=>x.status==="approved").length;
    results.push("Approved character reference sheets: "+approvedReferences+
     (approvedReferences?" · available":" · missing; begin in Character Design"));
    const {data:story,error:storyError}=await supabase.functions.invoke("storyboard-pipeline",{method:"GET"});
    if(storyError)throw Error("Storyboard lookup failed: "+storyError.message);
-   const current=(story?.shots??[] as Array<{episode_id:string;episode_version:number;status:string}>)
-    .filter(x=>x.episode_id===ep.id&&x.episode_version===ep.content_version);
+   const storyboard=(story?.shots??[]) as Array<{episode_id:string;episode_version:number;status:string}>;
+   const current=storyboard.filter((x:{episode_id:string;episode_version:number;status:string})=>x.episode_id===ep.id&&x.episode_version===ep.content_version);
    results.push("Storyboard scenes: "+current.length+" · approved frames "+
     current.filter(x=>x.status==="approved").length);
    const a=status.artifacts??[];
@@ -133,7 +134,7 @@ export default function ProductionGuide({page,onPage,episodes,identity}:{
   finally{setLoading(false)}
  }
  // Anchored card position stays in the viewport even on small screens.
- const cardStyle:React.CSSProperties=highlight&&open==="tour"?{
+ const cardStyle:React.CSSProperties|undefined=highlight&&open==="tour"?{
   top:Math.min(Math.max(24,highlight.bottom+20),Math.max(24,window.innerHeight-390)),
   left:window.innerWidth>=740?Math.min(Math.max(20,highlight.left),window.innerWidth-430):16
  }:undefined;
