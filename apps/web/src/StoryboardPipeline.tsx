@@ -124,7 +124,7 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
     "Shot rejected; the private reference and audit trail remain available.");
   setReviewNote("");
  }
- return <section className="storyboard-pipeline">
+ return <section data-tour="storyboard-pipeline" className="storyboard-pipeline">
   <div className="page-top"><div>
    <p className="eyebrow">TUNNEL WALK / CANON-TO-SCENE</p><h1>Storyboard Pipeline.</h1>
    <p className="subtitle">Approved screenplay → scene briefs → character reference checks → controlled image generation → visual review.</p>

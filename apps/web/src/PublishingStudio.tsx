@@ -104,7 +104,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
     {" · "}Release package: <strong>{pkg?.stage.replaceAll("_"," ")??"not created"}</strong></p>
   </div>
   <div className="production-grid">
-   <section className="production-panel">
+   <section className="production-panel" data-tour="publishing-metadata">
     <p className="eyebrow">01 / YOUTUBE METADATA</p><h2>Upload package</h2>
     <label className="field-label" htmlFor="youtube-title">VIDEO TITLE (MAX 100)</label>
     <input id="youtube-title" maxLength={100} disabled={!editable} value={form.title}
@@ -162,7 +162,7 @@ export default function PublishingStudio({episodes}:{episodes:Episode[]}){
     </>}
    </section>
   </div>
-  <section className="production-panel pipeline-release">
+  <section className="production-panel pipeline-release" data-tour="publishing-release">
    <p className="eyebrow">03 / RELEASE APPROVAL → YOUTUBE STUDIO</p><h2>Get Episode 1 posted</h2>
    <div className="pipeline-steps">
     <div><strong>A · QA</strong><p>Save the package and resolve every blocking QA check.</p></div>

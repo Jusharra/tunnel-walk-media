@@ -89,7 +89,7 @@ export default function AssetWorkspace({episodes}:{episodes:Episode[]}){
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
   <div className="production-grid">
-   <section className="production-panel">
+   <section className="production-panel" data-tour="asset-import">
     <p className="eyebrow">01 / SELECT EPISODE</p>
     <select aria-label="Episode" value={episodeId} onChange={e=>{setEpisodeId(e.target.value);setError("");setNotice("")}}>
      {episodes.map(e=><option key={e.id} value={e.id}>{e.episode_number}. {e.title}</option>)}

@@ -4,6 +4,7 @@ import ProductionStudio from "./ProductionStudio";
 import CharacterDesignStudio from "./CharacterDesignStudio";
 import AssetWorkspace from "./AssetWorkspace";
 import PublishingStudio from "./PublishingStudio";
+import ProductionGuide from "./ProductionGuide";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -42,16 +43,16 @@ const reviewStages:Record<string,{kind:ReviewKind, label:string}> = {
 };
 const dateString = (date:string) => new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric"}).format(new Date(date));
 
-function Shell({children,view,onView,onLogout,role,email,loading}:{
+function Shell({children,view,onView,onLogout,role,email,loading,episodes,userId}:{
   children:React.ReactNode;view:View;onView:(v:View)=>void;onLogout:()=>void;
-  role:string;email:string;loading:boolean
+  role:string;email:string;loading:boolean;episodes:Episode[];userId:string
 }) {
   const [open,setOpen]=useState(false);
   return <div className="app-shell">
     <aside className={`sidebar ${open?"sidebar-open":""}`}>
       <div className="brand"><div className="brand-icon"><span>T</span></div><div><strong>TUNNEL WALK</strong><small>MEDIA / STUDIOS</small></div></div>
       <div className="side-label">WORKSPACE</div>
-      <nav aria-label="Main navigation">{sidebar.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
+      <nav aria-label="Main navigation">{sidebar.map(item=><button key={item.id} data-tour={"nav-"+item.id} className={`nav-item ${view===item.id?"active":""}`} onClick={()=>{onView(item.id);setOpen(false)}}><item.icon size={18}/><span>{item.label}</span>{item.id==="episodes"&&<span className="nav-dot"/>}</button>)}</nav>
       <div className="sidebar-bottom">
         <div className="network-card"><div className="network-orb"/><div><strong>NETWORK STATUS</strong><span><i className="live-dot"/>Foundation online</span><p>AI generation and social distribution are not yet connected.</p></div></div>
         <div className="user-row"><div className="avatar">{email.slice(0,1).toUpperCase()}</div><div className="user-text"><strong>{email}</strong><span>{role} access</span></div><button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onLogout}><LogOut size={17}/></button></div>
@@ -59,7 +60,7 @@ function Shell({children,view,onView,onLogout,role,email,loading}:{
     </aside>
     {open && <div className="scrim" onClick={()=>setOpen(false)}/>}
     <div className="app-body">
-      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions"><span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
+      <header className="topbar"><button className="mobile-toggle icon-btn" aria-label="Open menu" onClick={()=>setOpen(true)}><Menu size={22}/></button><div className="breadcrumbs">TUNNEL WALK <span>/</span> <strong>{titles[view]}</strong></div><div className="top-actions"><ProductionGuide page={view} onPage={onView} episodes={episodes} identity={userId}/><span className="status-indicator"><i className="live-dot"/>Backend connected</span><span className="role-pill"><ShieldCheck size={13}/>{role}</span></div></header>
       <main aria-busy={loading}>{children}</main>
     </div>
   </div>;
@@ -139,7 +140,7 @@ function Dashboard({session,onLogout}:{session:Session;onLogout:()=>void}) {
   return()=>window.removeEventListener("tunnel-walk-episodes-changed",update)},[refresh]);
  const awaiting=useMemo(()=>episodes.filter(e=>Boolean(reviewStages[e.stage])),[episodes]);
  const scheduled=episodes.filter(e=>e.stage==="scheduled"||e.stage==="published").length;
- return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading}>
+ return <Shell view={view} onView={setView} onLogout={onLogout} email={session.user.email??"Team member"} role={role} loading={loading} episodes={episodes} userId={session.user.id}>
    {err ? <div className="content-container"><div className="access-error"><LockKeyhole size={30}/><h2>Workspace access is unavailable</h2><p>{err}</p><p className="muted">The owner account must exist in Supabase Auth and have an authorized record in <code>admin_members</code>.</p><div className="row-actions"><button className="secondary" onClick={()=>void refresh()}><RefreshCw size={16}/> Retry</button><button className="secondary" onClick={onLogout}>Sign out</button></div></div></div>:
    view==="automation"?<ProductionStudio episodes={episodes}/>:view==="characters"?<CharacterDesignStudio/>:view==="assets"?<AssetWorkspace episodes={episodes}/>:view==="publishing"?<PublishingStudio episodes={episodes}/>:view==="finances"?<ComingSoon view={view}/>:
    <div className="content-container">

@@ -174,7 +174,7 @@ export default function CharacterDesignStudio(){
    <section className="production-panel">
     <p className="eyebrow">01 / CHARACTER ROSTER</p>
     <label className="field-label" htmlFor="character-select">CHARACTER</label>
-    <select id="character-select" value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
+    <select data-tour="character-selector" id="character-select" value={characterId} onChange={e=>chooseCharacter(e.target.value)}>
      {characters.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
     </select>
     {character?<><h2 className="character-heading">{character.name}</h2>
