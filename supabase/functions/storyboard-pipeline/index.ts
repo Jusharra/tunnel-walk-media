@@ -245,6 +245,65 @@ Deno.serve(async(req:Request)=>{
     detail:{actor:user.id,episode_version:ep.content_version,shots:rows.length,paid:false}});
    return send(req,{prepared:true,count:data?.length??0},201);
   }
+  if(action==="init_manual_panel"){
+   const sh=await shotById(String(input.shot_id??""));
+   await freshShot(sh);
+   if(sh.status!=="draft"||sh.job_id||sh.asset_id)return send(req,{error:"Storyboard shot already has a panel"},409);
+   const mime=String(input.mime_type??""),size=Number(input.size_bytes);
+   if(!["image/png","image/jpeg","image/webp"].includes(mime)||!Number.isSafeInteger(size)||size<512||size>5000000)
+    return send(req,{error:"Use a PNG, JPEG or WebP image of 5 MB or less"},400);
+   const dep=await dependencyCheck(sh);
+   if(dep.missing.length)return send(req,{error:"Approve character designs before adding this storyboard frame: "+dep.missing.join(", ")},409);
+   const {data:existing}=await admin.from("storyboard_manual_uploads").select("id,status")
+    .eq("shot_id",sh.id).maybeSingle();
+   if(existing)return send(req,{error:"A manual upload already exists for this scene; review the existing upload or contact support"},409);
+   const id=crypto.randomUUID();
+   const path=sh.episode_id+"/storyboard/manual/"+sh.id+"/"+id+"."+(mime==="image/png"?"png":mime==="image/webp"?"webp":"jpg");
+   const {data:sign,error:signError}=await admin.storage.from(BUCKET).createSignedUploadUrl(path);
+   if(signError||!sign?.token)throw Error("Unable to initialize a private image upload");
+   const {error:ins}=await admin.from("storyboard_manual_uploads").insert({
+    id,shot_id:sh.id,episode_id:sh.episode_id,mime_type:mime,size_bytes:size,
+    storage_path:path,requested_by:user.id,
+    expires_at:new Date(Date.now()+2*60*60*1000).toISOString()
+   });
+   if(ins)throw Error("Could not save manual upload request");
+   return send(req,{upload:{id,path,token:sign.token}},201);
+  }
+  if(action==="complete_manual_panel"){
+   const id=String(input.upload_id??"");
+   if(!uuid.test(id))return send(req,{error:"Invalid manual upload ID"},400);
+   const {data:up,error:upError}=await admin.from("storyboard_manual_uploads").select("*")
+    .eq("id",id).single();
+   if(upError||!up||up.status!=="pending")return send(req,{error:"Manual upload not pending"},409);
+   if(up.requested_by!==user.id&&!canApprove)return send(req,{error:"Cannot finalize another producer's upload"},403);
+   if(new Date(up.expires_at).getTime()<Date.now())return send(req,{error:"Manual image upload has expired"},409);
+   const sh=await shotById(up.shot_id);const ep=await freshShot(sh);
+   if(sh.status!=="draft"||sh.asset_id||sh.job_id)return send(req,{error:"Scene was already populated"},409);
+   const dep=await dependencyCheck(sh);
+   if(dep.missing.length)return send(req,{error:"Character references missing: "+dep.missing.join(", ")},409);
+   const {data:info,error:infError}=await admin.storage.from(BUCKET).info(up.storage_path);
+   const actual=Number((info as {metadata?:{size?:number}})?.metadata?.size??0);
+   if(infError||!info||actual!==up.size_bytes)return send(req,{error:"Image file missing or image size mismatch"},409);
+   const {data:asset,error:assetError}=await admin.from("media_assets").insert({
+    episode_id:ep.id,kind:"panel",storage_bucket:BUCKET,storage_path:up.storage_path,
+    asset_version:ep.content_version,status:"review",
+    provenance:{source:"manual_or_local",paid_ai:false,storyboard_shot_id:sh.id,
+     reference_guided:false,approved_character_references:dep.refs.map(x=>({
+      entity_id:x.entity_id,design_id:x.design_id,asset_id:x.asset_id,
+      canonical_version:x.canonical_version})),review_required:true}
+   }).select("id").single();
+   if(assetError)throw Error("Image stored, but media asset registration failed");
+   const {data:updated,error:shotError}=await admin.from("storyboard_shots").update({
+    status:"needs_review",asset_id:asset.id,
+    reference_manifest:dep.refs,missing_references:[],
+    environment_only:dep.character_count===0,updated_at:new Date().toISOString()
+   }).eq("id",sh.id).eq("status","draft").is("asset_id",null).select("id").maybeSingle();
+   if(shotError||!updated)throw Error("Image saved but storyboard linkage failed; contact support with "+id);
+   await admin.from("storyboard_manual_uploads").update({status:"completed",asset_id:asset.id}).eq("id",id);
+   await admin.from("workflow_events").insert({episode_id:ep.id,event_type:"storyboard_local_panel_uploaded",
+    detail:{actor:user.id,shot_id:sh.id,asset_id:asset.id,paid:false}});
+   return send(req,{asset_id:asset.id,shot_id:sh.id,status:"needs_review"});
+  }
   if(action==="queue_panel"){
    if(!imageReady)return send(req,{error:"Image API is not configured or enabled"},409);
    const sh=await shotById(String(input.shot_id??""));
@@ -342,7 +401,8 @@ Deno.serve(async(req:Request)=>{
    if(!["approved","rejected"].includes(decision))
     return send(req,{error:"Invalid review decision"},400);
    const refs=Array.isArray(sh.reference_manifest)?sh.reference_manifest as Record<string,unknown>[]:[];
-   await verifySnapshot(sh,refs);
+   if(!sh.environment_only)await verifySnapshot(sh,refs);
+   else if((await dependencyCheck(sh)).character_count!==0) return send(req,{error:"Environment-only shot now has visible character dependencies"},409);
    const {data,error}=await admin.rpc("review_storyboard_shot",{
     p_shot_id:sh.id,p_actor:user.id,p_decision:decision,p_note:note||null
    });

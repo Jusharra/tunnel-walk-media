@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
+import {downloadJson} from "./WorkflowClient";
 
 type Shot={
  id:string;episode_id:string;episode_version:number;shot_number:number;scene_key:string;
@@ -8,11 +9,11 @@ type Shot={
  reference_manifest:Array<{character_name:string;entity_id:string;asset_id:string;design_id:string}>;
  missing_references?:string[];reference_characters?:string[];approved_reference_count?:number;
  required_character_count?:number;dependency_error?:string;job_id:string|null;
- asset_id:string|null;signed_url:string|null;
+ asset_id:string|null;signed_url:string|null;environment_only?:boolean;
 };
 type Production={image_ready:boolean;model:string|null;can_produce:boolean;can_approve:boolean;
  pilot_image_jobs:number;estimate_usd:number;monthly_estimated_usd:number};
-type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string}};
+type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string};upload?:{id:string;path:string;token:string}};
 async function action(method:"GET"|"POST",body?:Record<string,unknown>){
  if(!supabase)throw Error("Backend unavailable");
  const {data,error}=await supabase.functions.invoke("storyboard-pipeline",{method,...(body?{body}:{})});
@@ -36,6 +37,7 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
  const [error,setError]=useState("");
  const [notice,setNotice]=useState("");
  const [reviewNote,setReviewNote]=useState("");
+ const [localFile,setLocalFile]=useState<File|null>(null);
  useEffect(()=>{
   if(!episodeId&&episodes.length){
    const pilot=episodes.find(e=>e.title==="The Tryout");
@@ -58,6 +60,7 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
  const canQueue=Boolean(production?.can_produce&&production.image_ready&&selected?.status==="draft"&&
   isCurrent&&(selected?.approved_reference_count??0)>0&&missing.length===0&&!selected?.dependency_error);
  const canRun=Boolean(production?.can_produce&&selected?.status==="queued"&&selected.job_id);
+ const canManual=Boolean(production?.can_produce&&selected?.status==="draft"&&isCurrent&&missing.length===0&&!selected?.dependency_error&&((selected?.required_character_count??0)===0||(selected?.approved_reference_count??0)>0));
  async function doAction(label:string,body:Record<string,unknown>,success:string){
   setBusy(label);setError("");setNotice("");
   try{
@@ -80,6 +83,39 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
   if(!selected)return;
   void doAction("run",{action:"run_panel",shot_id:selected.id},
    "Reference-guided storyboard image rendered privately. Editorial review is now required.");
+ }
+ async function uploadManual(){
+   if(!selected||!localFile||!supabase)return;
+   setBusy("manual");setError("");setNotice("");
+   try{
+    if(!["image/jpeg","image/png","image/webp"].includes(localFile.type)||
+       localFile.size<512||localFile.size>5000000)throw Error("Use a JPEG, PNG or WebP image under 5 MB");
+    const start=await action("POST",{action:"init_manual_panel",shot_id:selected.id,
+      mime_type:localFile.type,size_bytes:localFile.size});
+    if(!start.upload)throw Error("Private upload token not issued");
+    const {error:upError}=await supabase.storage.from("production-private")
+      .uploadToSignedUrl(start.upload.path,start.upload.token,localFile,
+        {contentType:localFile.type,upsert:false});
+    if(upError)throw Error("Local storyboard upload failed: "+upError.message);
+    await action("POST",{action:"complete_manual_panel",upload_id:start.upload.id});
+    setLocalFile(null);setNotice("Local storyboard image imported privately. Approve it below after inspecting the image.");
+    await refresh();
+   }catch(e){setError(e instanceof Error?e.message:String(e))}
+   finally{setBusy("")}
+ }
+ function exportLocalPrompts(){
+  downloadJson("tunnel-walk-storyboard-local-prompts.json",{
+   schema_version:1,episode_id:episodeId,episode_title:episode?.title,
+   episode_version:episode?.content_version,
+   provider:"local_comfyui_or_manual",paid_ai:false,
+   scenes:episodeShots.map(s=>({
+    shot_number:s.shot_number,scene_title:s.scene_title,scene_key:s.scene_key,
+    prompt:s.prompt_text,local_image_name:"panel-"+String(s.shot_number).padStart(2,"0")+".png",
+    character_references:s.reference_characters??[],
+    missing_references:s.missing_references??[]
+   })),
+   note:"Generate the images locally, then upload each PNG/JPEG/WebP under its scene in Storyboard Pipeline. Review and approve character reference art first."
+  });
  }
  function review(decision:"approved"|"rejected"){
   if(!selected)return;
@@ -115,12 +151,13 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
     <button className="primary" disabled={Boolean(busy)||!episodeId||!production?.can_produce}
      onClick={prepare}>{busy==="prepare"?"Preparing…":"Prepare storyboard from approved script · Free"}</button>
     <p className="production-tip">Preparing creates a free, versioned panel for each screenplay scene. It does not render images, change the script, or approve a design.</p>
+    <button className="secondary" disabled={!episodeShots.length} onClick={exportLocalPrompts}>Download local ComfyUI scene prompts · Free</button>
     <p className="eyebrow">08 / SCENE QUEUE</p>
     <div className="storyboard-shot-list">
      {!episodeShots.length?<p className="muted">No storyboard planned. Prepare the approved script to see scene-by-scene visual dependencies.</p>:
       episodeShots.map(s=><button key={s.id} type="button"
        className={"storyboard-shot-row "+(selected?.id===s.id?"active":"")}
-       onClick={()=>{setSelectedId(s.id);setReviewNote("")}}>
+       onClick={()=>{setSelectedId(s.id);setReviewNote("");setLocalFile(null)}}>
         <span><strong>#{String(s.shot_number).padStart(2,"0")} · {s.scene_title}</strong>
          <small>{s.status.replaceAll("_"," ")} · {s.required_character_count??0} on-screen characters</small></span>
         <span className={s.missing_references?.length?"storyboard-warning":"storyboard-ready"}>
@@ -149,6 +186,14 @@ export default function StoryboardPipeline({episodes}:{episodes:Episode[]}){
      <details className="storyboard-text"><summary>Approved script scene</summary><pre>{selected.script_excerpt}</pre></details>
      <details className="storyboard-text"><summary>Complete image-generation prompt</summary><pre>{selected.prompt_text}</pre></details>
      <div className="storyboard-actions">
+      {selected.status==="draft"&&<div className="storyboard-manual-upload">
+       <p className="eyebrow">FREE / LOCAL STORYBOARD IMAGE</p>
+       <p className="muted">Import a PNG/JPEG/WebP from local ComfyUI, drawing software or a manual artist. An approved character reference is required for character scenes; environment-only scenes can be imported without one.</p>
+       <input type="file" accept="image/jpeg,image/png,image/webp"
+        onChange={e=>setLocalFile(e.target.files?.[0]??null)}/>
+       <button className="primary" disabled={Boolean(busy)||!canManual||!localFile}
+        onClick={()=>void uploadManual()}>{busy==="manual"?"Uploading image…":"Upload local storyboard frame · Free"}</button>
+      </div>}
       {selected.status==="draft"&&<button className="secondary" disabled={Boolean(busy)||!canQueue}
        onClick={queue}>Queue reference-guided Sunburst image</button>}
       {selected.status==="queued"&&<button className="primary" disabled={Boolean(busy)||!canRun}

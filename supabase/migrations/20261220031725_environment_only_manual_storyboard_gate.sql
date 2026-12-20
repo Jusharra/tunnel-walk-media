@@ -1,0 +1,1 @@
+alter table public.storyboard_shots add column if not exists environment_only boolean not null default false;
