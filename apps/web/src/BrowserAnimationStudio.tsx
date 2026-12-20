@@ -1,6 +1,9 @@
 import {useEffect,useRef,useState} from "react";
 import {supabase} from "./lib/supabase";
 import {workflow} from "./WorkflowClient";
+import EpisodeVoiceStudio, {voiceRequest} from "./EpisodeVoiceStudio";
+import type {VoiceLibrary} from "./EpisodeVoiceStudio";
+import {scheduleSceneSounds,scheduleVoiceAudio} from "./EpisodeSoundDesign";
 import type {Episode} from "./lib/supabase";
 
 type Panel={id:string;episode_id:string;episode_version:number;shot_number:number;scene_title:string;
@@ -34,17 +37,36 @@ function wrapped(ctx:CanvasRenderingContext2D,s:string,x:number,y:number,maxWidt
  if(line)lines.push(line);
  lines.slice(0,4).forEach((l,i)=>ctx.fillText(l,x,y+i*lineHeight));
 }
-function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:number,showCaptions:boolean){
+function renderFrame(canvas:HTMLCanvasElement,images:HTMLImageElement[],seconds:number,showCaptions:boolean,cinematic:boolean){
  const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");
  const w=canvas.width,h=canvas.height;
  let start=0,idx=0;
  for(;idx<timeline.length-1;idx++){if(seconds<start+timeline[idx])break;start+=timeline[idx]}
  const local=Math.min(1,Math.max(0,(seconds-start)/timeline[idx]));
- const image=images[idx], scale=Math.max(w/image.width,h/image.height)*(1.07+0.11*local);
- const shift=(idx%2===0?1:-1)*Math.sin(local*Math.PI)*w*.037;
+ const image=images[idx], zoom=cinematic&&idx===4?.24:cinematic&&idx===3?.15:.11;
+ const scale=Math.max(w/image.width,h/image.height)*(1.07+zoom*local);
+ const shift=(idx%2===0?1:-1)*Math.sin(local*Math.PI)*w*(cinematic?.056:.037);
  const iw=image.width*scale,ih=image.height*scale;
  ctx.fillStyle="#07151c";ctx.fillRect(0,0,w,h);
- ctx.drawImage(image,(w-iw)/2+shift,(h-ih)/2+Math.cos(local*Math.PI)*h*.025,iw,ih);
+ ctx.save();ctx.translate(w/2,h/2);
+ const shake=cinematic&&(idx===4||idx===3)?Math.sin(local*57)*Math.sin(local*Math.PI)*w*.009:0;
+ const roll=cinematic&&idx===4?Math.sin(local*3.14)*.028:0;
+ ctx.rotate(roll);
+ ctx.drawImage(image,-iw/2+shift+shake,-ih/2+Math.cos(local*Math.PI)*h*.025,iw,ih);
+ ctx.restore();
+ if(cinematic&&idx===4){
+  ctx.save();ctx.strokeStyle="rgba(255,201,118,0.20)";ctx.lineWidth=Math.max(2,w*.005);
+  for(let k=0;k<14;k++){
+   const y=h*(.18+k*.053),travel=((local*.8+k*.21)%1)*w*.4;
+   ctx.beginPath();ctx.moveTo(-w*.08+travel,y);
+   ctx.lineTo(w*.09+travel+local*w*.25,y-h*.035);ctx.stroke();
+  }
+  ctx.restore();
+ }
+ if(cinematic&&idx===5&&local>.2){
+  ctx.fillStyle="rgba(9,24,36,"+(.13*Math.sin(local*Math.PI))+")";
+  ctx.fillRect(0,0,w,h);
+ }
  const fade=Math.max(0,1-local/.10,(local-.90)/.10);
  if(fade>0){ctx.fillStyle="rgba(2,8,16,"+Math.min(.85,fade*.75)+")";ctx.fillRect(0,0,w,h)}
  const v=ctx.createLinearGradient(0,h*.56,0,h);v.addColorStop(0,"rgba(0,0,0,0)");
@@ -88,6 +110,9 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
  const [resolution,setResolution]=useState<"preview"|"full">("full");
  const [captionsOn,setCaptionsOn]=useState(true);
  const [soundFile,setSoundFile]=useState<File|null>(null);
+ const [voiceLibrary,setVoiceLibrary]=useState<VoiceLibrary|null>(null);
+ const [soundEffectsOn,setSoundEffectsOn]=useState(true);
+ const [cinematicMotion,setCinematicMotion]=useState(true);
  const [recorded,setRecorded]=useState<Blob|null>(null);
  const [recordedType,setRecordedType]=useState<"mp4"|"webm">("mp4");
  const [fileUrl,setFileUrl]=useState("");
@@ -119,7 +144,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const loaded=await fetchImages(current);cleanup=loaded.cleanup;
    canvas.width=resolution==="full"?1080:720;
    canvas.height=resolution==="full"?1920:1280;
-   renderFrame(canvas,loaded.images,0,captionsOn);
+   renderFrame(canvas,loaded.images,0,captionsOn,cinematicMotion);
    imageStream=canvas.captureStream(30);
    audio=new AudioContext();await audio.resume();
    const destination=audio.createMediaStreamDestination();
@@ -127,6 +152,17 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const drone=audio.createOscillator();drone.type="sine";drone.frequency.value=55;
    const amp=audio.createGain();amp.gain.value=.022;
    drone.connect(amp).connect(destination);drone.start();
+   const renderVoiceLibrary=await voiceRequest(episodeId).catch(()=>null);
+   const approvedVoices=(renderVoiceLibrary?.assets??[]).filter(a=>a.status==="approved"&&a.signed_url);
+   const decoded:Array<{at:number;buffer:AudioBuffer;who:string}>=[];
+   for(const cue of renderVoiceLibrary?.cues??[]){
+    const asset=approvedVoices.find(a=>a.cue_key===cue.key);
+    if(!asset?.signed_url)continue;
+    const response=await fetch(asset.signed_url);
+    if(!response.ok)throw Error("Approved voice for "+cue.who+" could not be loaded; refresh voice library.");
+    const buffer=await audio.decodeAudioData(await response.arrayBuffer());
+    decoded.push({at:cue.at,buffer,who:cue.who});
+   }
    if(soundFile){
     const buffer=await audio.decodeAudioData(await soundFile.arrayBuffer());
     const source=audio.createBufferSource();source.buffer=buffer;
@@ -146,11 +182,14 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    });
    const begin=performance.now();
    recorder.start(1000);
+   const origin=audio.currentTime+.08;
+   if(soundEffectsOn)scheduleSceneSounds(audio,destination,origin);
+   scheduleVoiceAudio(audio,destination,decoded,origin);
    await new Promise<void>((resolve,reject)=>{
     const frame=(now:number)=>{
      if(document.visibilityState!=="visible"){reject(Error("Keep this browser tab visible during recording; recording was interrupted."));return}
      const t=Math.min(totalSeconds,(now-begin)/1000);
-     renderFrame(canvas,loaded.images,t,captionsOn);
+     renderFrame(canvas,loaded.images,t,captionsOn,cinematicMotion);
      setProgress(Math.round(100*t/totalSeconds));
      if(t>=totalSeconds){resolve();return}
      tick=requestAnimationFrame(frame);
@@ -161,7 +200,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    const blob=await finished;
    setRecorded(blob);setRecordedType(fmt.extension);
    setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return URL.createObjectURL(blob)});
-   setNotice("Browser render complete. Preview the full episode, then save it privately for editorial review. "+(fmt.extension==="webm"?"This browser produced WebM; release QA still requires an MP4.":"MP4 master candidate created.")+" Voice dialogue must be supplied and verified before release.");
+   setNotice("Browser render complete with "+decoded.length+" approved character voice line(s) and "+(soundEffectsOn?"procedural sound effects":"sound effects disabled")+". Review the video before saving. "+(fmt.extension==="webm"?"This browser produced WebM; release QA requires MP4.":"MP4 master candidate created.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue still needs generation/approval.":""));
   }catch(e){
    if(recorder?.state==="recording")recorder.stop();
    setError(e instanceof Error?e.message:String(e));
@@ -208,10 +247,20 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
    <input type="checkbox" checked={captionsOn} onChange={e=>setCaptionsOn(e.target.checked)}/> Show approved-script text captions
   </label>
-  <label className="field-label" htmlFor="episode-audio">OPTIONAL DIALOGUE / MUSIC TRACK</label>
+  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
+   <input type="checkbox" checked={cinematicMotion} onChange={e=>setCinematicMotion(e.target.checked)}/>
+   Enhanced cinematic camera action (impact shake, tracking acceleration, speed trails)
+  </label>
+  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
+   <input type="checkbox" checked={soundEffectsOn} onChange={e=>setSoundEffectsOn(e.target.checked)}/>
+   Generated original sound effects (timecard, foghorn, warehouse, stadium, whistle, football impacts, stopwatch, headset)
+  </label>
+  <p className="muted">Approved dialogue lines available for the next render: <strong>{voiceLibrary?.cues.filter(c=>voiceLibrary.assets.some(a=>a.cue_key===c.key&&a.status==="approved")).length??0} / {voiceLibrary?.cues.length??9}</strong>.
+   The renderer automatically places approved character voices at screenplay timestamps. This draft can be rendered without voices for testing.</p>
+  <label className="field-label" htmlFor="episode-audio">OPTIONAL ADDITIONAL MUSIC / DIALOGUE TRACK</label>
   <input id="episode-audio" type="file" accept="audio/*" disabled={!!busy}
    onChange={e=>setSoundFile(e.target.files?.[0]??null)}/>
-  <p className="muted">Optional audio file is mixed into the video. Without one, only an original low-level ambient tone is included—spoken screenplay dialogue is not generated. Check all rights and synchronization before release.</p>
+  <p className="muted">Optional uploaded audio is mixed into the video alongside approved dialogue and original synthesized sound effects. Check synchronization, intelligibility, and rights before release.</p>
   <p className="muted">Browser encoder: <strong>{fmt?(fmt.extension==="mp4"?"MP4 supported":"WebM only — MP4 required for release"):"No supported video encoder"}</strong>.
    Keep this tab visible for the 50-second real-time recording.</p>
   <canvas ref={canvasRef} width={720} height={1280} aria-label="Animation render preview" style={{width:"min(100%,310px)",aspectRatio:"9 / 16",background:"#09141a",borderRadius:10,display:"block",margin:"14px 0"}}/>
@@ -231,5 +280,6 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
     {busy==="upload"?"Saving private video…":"Save draft to Assets & Animation"}
    </button>
   </div>}
+  <EpisodeVoiceStudio episodeId={episodeId} episodeTitle={episode?.title??"Episode"} onRefresh={setVoiceLibrary}/>
  </section>;
 }
