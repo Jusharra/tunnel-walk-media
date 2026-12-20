@@ -113,20 +113,25 @@ async function getQa(ep:Record<string,unknown>,pkg:Record<string,unknown>,arts:A
 async function readiness(ep:any,arts:any[],pkg:any,shots:any[]){
  const [reviews,links]=await Promise.all([
   db.from("script_reviews").select("reviewed_script").eq("episode_id",ep.id).eq("decision","approved"),
-  db.from("episode_entities").select("world_entities!inner(id,name,canonical_version)").eq("episode_id",ep.id).eq("world_entities.kind","character")
+  db.from("episode_entities").select("world_entities!inner(id,name,canonical_version,metadata)").eq("episode_id",ep.id).eq("world_entities.kind","character")
  ]);
  if(reviews.error||links.error)throw Error("Could not check the screenplay and cast");
  const cast=(links.data??[]).map((row:any)=>row.world_entities);
  const ids=cast.map(c=>c.id);
  let characters:{name:string;art:boolean;voice:boolean}[]=[];
  if(ids.length){
-  const [art,voices]=await Promise.all([
-   db.from("character_designs").select("entity_id,source_canon_version").in("entity_id",ids).eq("status","approved"),
-   db.from("app_settings").select("key").in("key",ids.map(id=>"twm_voice_"+id))
+  const [art,voices,assets]=await Promise.all([
+   db.from("character_designs").select("id,entity_id,source_canon_version,asset_id").in("entity_id",ids).eq("status","approved"),
+   db.from("app_settings").select("key").in("key",ids.map(id=>"twm_voice_"+id)),
+   db.from("media_assets").select("id,entity_id").in("entity_id",ids)
+    .eq("kind","reference").eq("status","approved").eq("storage_bucket",bucket)
   ]);
-  if(art.error||voices.error)throw Error("Could not check character references or casting");
+  if(art.error||voices.error||assets.error)throw Error("Could not check character references or casting");
   characters=cast.map(c=>({name:c.name,
-   art:!!art.data?.some(a=>a.entity_id===c.id&&a.source_canon_version===c.canonical_version),
+   // Design approval increments canonical_version. Match the Storyboard Pipeline.
+   art:c.metadata?.visual_reference_needs_revalidation!==true&&!!art.data?.some(a=>
+    a.entity_id===c.id&&a.source_canon_version+1===c.canonical_version&&a.id===c.metadata?.approved_character_design_id&&
+    a.asset_id===c.metadata?.approved_character_asset_id&&assets.data?.some(m=>m.entity_id===c.id&&m.id===a.asset_id)),
    voice:!!voices.data?.some(v=>v.key==="twm_voice_"+c.id)}));
  }
  const masters=arts.filter(a=>a.role==="master_video"&&a.status==="approved"&&a.mime_type==="video/mp4"&&a.byte_size>50000);
