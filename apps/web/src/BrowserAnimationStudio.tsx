@@ -231,7 +231,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
    setRecorded(blob);setRecordedType(fmt.extension);
    setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return URL.createObjectURL(blob)});
    const overlap=placements.some((p,i)=>i>0&&p.at<placements[i-1].at+placements[i-1].duration-.02);
-   setNotice("New clean-mix draft ready with "+decoded.length+" approved character line(s). Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
+   setNotice("Original-voice mix ready with "+decoded.length+" approved character line(s) at their exact original speed and pitch. Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
   }catch(e){
    if(recorder?.state==="recording")recorder.stop();
    setError(e instanceof Error?e.message:String(e));
@@ -284,7 +284,7 @@ export default function BrowserAnimationStudio({episodes}:{episodes:Episode[]}){
   </label>
   <div className="production-message" role="region" aria-label="Clean audio mix settings">
    <strong>Clean dialogue mix · new</strong>
-   <p>No continuous electronic hum. Dialogue is prioritized with smoother fades and short pauses. Artificial effects start muted; turn them on only if they improve the scene.</p>
+   <p>The original approved voice clips now play at their exact recorded speed and pitch—no time-stretching or voice filters. The continuous hum is removed. Artificial effects start muted; enable them only if they improve the scene.</p>
    <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
     <input type="checkbox" checked={soundEffectsOn} onChange={e=>setSoundEffectsOn(e.target.checked)}/>
     Add subtle original scene effects (optional)
