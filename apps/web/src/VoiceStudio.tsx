@@ -4,12 +4,14 @@ import {supabase} from "./lib/supabase";
 import type {Assignment} from "./VoicePicker";
 import "./voice-studio.css";
 
-type Person={id:string;name:string;role:string|null;lines:string[]};
+type Person={id:string;name:string;role:string|null;universe_id:string;lines:string[]};
+type AuditionEpisode={id:string;title:string;universe_id:string;stage:string};
+type ScriptLines={source:"approved"|"draft"|null;lines:string[]};
 type Read={id:string;name:string;characters:number;started:number;url:string};
 type Voice={library?:boolean;category?:string;id:string;name:string;tags:string[];description:string;preview:string|null;owner:string|null;rate:number|null};
 type Filter={search:string;gender:string;age:string};
 type Page={voices:Voice[];next:string|null};
-type Roster={people:Person[];owner:boolean;can_edit:boolean;configured:boolean};
+type Roster={people:Person[];episodes?:AuditionEpisode[];owner:boolean;can_edit:boolean;configured:boolean};
 type Slot=Voice|null;
 const letters=["A","B"];
 const empty:Filter={search:"",gender:"",age:""};
@@ -69,11 +71,12 @@ export default function VoiceStudio(){
   </div>
   {failure?<p className="error-box">{failure}</p>:!info?<p>Loading characters…</p>:!person?<p>Create a character in Character Design first.</p>:
    !info.can_edit?<p>Owner or editor access is required for casting.</p>:!info.configured?<p>Connect ElevenLabs in Supabase to audition voices.</p>:
-   <Desk key={person.id} person={person} owner={info.owner} busy={busy} lock={lock}/>}
+   <Desk key={person.id} person={person} episodes={(info.episodes??[]).filter(e=>e.universe_id===person.universe_id)}
+    owner={info.owner} busy={busy} lock={lock}/>}
  </div>;
 }
 
-function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean;lock:(b:boolean)=>void}){
+function Desk({person,episodes,owner,busy,lock}:{person:Person;episodes:AuditionEpisode[];owner:boolean;busy:boolean;lock:(b:boolean)=>void}){
  const {id,name}=person;
  const initial:Filter=person.lines.length?{search:"African American",gender:name.includes("Marcus")?"male":"female",age:""}:empty;
  const [shared,source]=useState(true);
@@ -83,7 +86,23 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
  const [loading,wait]=useState(true),[problem,problemSet]=useState("");
  const [slots,place]=useState<Slot[]>([null,null]);
  const [saved,save]=useState<Assignment|null>();
- const [line,write]=useState(person.lines[0]??"");
+ const [episodeId,setEpisodeId]=useState(episodes.find(e=>e.stage==="producing"||e.stage==="qa")?.id
+  ??episodes.find(e=>e.stage!=="published")?.id??episodes[0]?.id??"");
+ const episode=episodes.find(e=>e.id===episodeId);
+ const [script,setScript]=useState<ScriptLines>();
+ const [scriptError,setScriptError]=useState("");
+ const [line,write]=useState(episodeId?"":person.lines[0]??"");
+ const scriptLoading=!!episodeId&&!script&&!scriptError;
+ const lines=episodeId?script?.lines??[]:person.lines;
+ useEffect(()=>{
+  if(!episodeId)return;
+  let active=true;
+  call<ScriptLines>("audition_lines",id,{episode_id:episodeId}).then(result=>{
+   if(!active)return;
+   setScript(result);write(result.lines[0]??"");
+  }).catch(e=>{if(active)setScriptError(message(e))});
+  return ()=>{active=false};
+ },[episodeId,id]);
  const [notice,say]=useState(""),[error,fail]=useState(""),[task,setTask]=useState("");
  const [history,setHistory]=useState<Read[]>([]);
  async function getHistory(){
@@ -232,9 +251,18 @@ function Desk({person,owner,busy,lock}:{person:Person;owner:boolean;busy:boolean
     <section className="vs-box">
      <div className="vs-between"><h2>Compare voices</h2><Headphones size={21}/></div>
      <p>Choose A and B from the results. Use one line for both performances.</p>
-     {person.lines.length>0&&<div className="vs-lines">{person.lines.map((l,i)=>
-      <button key={l} disabled={busy} aria-pressed={l===line} onClick={()=>write(l)}>The Tryout · {i+1}</button>)}</div>}
-     <textarea aria-label="Audition dialogue" disabled={busy} placeholder="Type or paste a line for this character…" rows={2} maxLength={240} value={line} onChange={e=>write(e.target.value)}/>
+     {episodes.length>0&&<label className="vs-person">Audition episode
+      <select disabled={busy} value={episodeId} onChange={e=>{
+       setEpisodeId(e.target.value);setScript(undefined);setScriptError("");write("");say("");fail("");
+      }}>{episodes.map(e=><option key={e.id} value={e.id}>{e.title}</option>)}</select>
+     </label>}
+     {scriptLoading&&<p role="status">Loading dialogue from {episode?.title}…</p>}
+     {scriptError&&<p role="alert">{scriptError}</p>}
+     {script&&<p>{script.source==="approved"?"Approved script":script.source==="draft"?"Draft script · audition only":"No script available"} · {episode?.title}
+      {script.source&&!lines.length&&" has no dialogue for "+name+" that fits the 240-character audition limit."}</p>}
+     {lines.length>0&&<div className="vs-lines">{lines.map((l,i)=>
+      <button key={l} title={l} disabled={busy} aria-pressed={l===line} onClick={()=>write(l)}>{episode?.title??"The Tryout"} · Line {i+1}</button>)}</div>}
+     <textarea aria-label="Audition dialogue" disabled={busy||scriptLoading} placeholder="Type or paste a line for this character…" rows={2} maxLength={240} value={line} onChange={e=>write(e.target.value)}/>
      <small>{line.length}/240 · {owner?"New reads use credits after confirmation. Identical saved reads replay free.":"Only the owner can generate dialogue."}</small>
     </section>
     {task||error||notice?<div className={"vs-feedback"+(error?" vs-error":"")} role="status">{task||error||notice}</div>:null}

@@ -80,6 +80,80 @@ const pilotRoles:Record<string,string>={
  "4dacc6fe-13d7-43cc-a2be-219ac41f738f":"Marcus Reed",
  "a38b71a3-83f6-44cc-863e-62f5180e771d":"Coach Della Price"
 };
+function speakerName(text:string){
+ return text.replace(/["“][^"”]+["”]/g,"").replace(/[^a-z0-9]+/gi," ").trim().toLowerCase();
+}
+function scriptDialogue(script:string,name:string,castNames:string[]){
+ const full=speakerName(name);
+ const plain=full.replace(/^coach /,"");
+ const words=plain.split(" ");
+ const aliases=new Set([full,plain]);
+ if(words.length>1){
+  for(const shortName of [words[0],words[words.length-1]]){
+   const matches=castNames.filter(n=>speakerName(n).replace(/^coach /,"").split(" ").includes(shortName));
+   if(matches.length===1){
+    aliases.add(shortName);
+    if(full.startsWith("coach "))aliases.add("coach "+shortName);
+   }
+  }
+ }
+ const lines:string[]=[];
+ for(const row of script.split(/\r?\n/)){
+  const heading=row.trim().replace(/^#{1,6}\s+/,"");
+  if(/^(?:\*{1,2})?(?:END_OF_SCRIPT|CONTINUITY(?:\s+FLAGS|\s+NOTES)?\b)/i.test(heading))break;
+  const match=/^(?:[-*]\s+)?(?:\*{1,2}|_{1,2})?([^:]+?):\s*(?:\*{1,2}|_{1,2})?\s*(.+)$/.exec(heading);
+  if(!match||!aliases.has(speakerName(match[1].replace(/(?:\s*\([^)]*\))+\s*(?:\*{1,2}|_{1,2})?$/,""))))continue;
+  const text=match[2].trim().replace(/^\*\*(.+)\*\*$/,"$1")
+   .replace(/^(?:\([^)]*\)\s*)+/,"").replace(/^(?:"(.+)"|“(.+?)”)$/,"$1$2").trim();
+  if(text&&text.length<=240)lines.push(text);
+ }
+ return [...new Set(lines)];
+}
+
+async function auditionLines(req:Request,episodeId:string,character:{id:string;name:string;universe_id:string}){
+ if(!uid.test(episodeId))return send(req,{error:"Choose an episode."},400);
+ const {data:episode,error:episodeError}=await db.from("episodes")
+  .select("id,stage,content_version,script").eq("id",episodeId).eq("universe_id",character.universe_id)
+  .neq("stage","archived").maybeSingle();
+ if(episodeError)throw Error("Could not read the episode script.");
+ if(!episode)return send(req,{error:"Episode unavailable for this character."},404);
+ if(episode.id===pilot){
+  return send(req,{source:"approved",lines:original.filter(c=>c.who===pilotRoles[character.id]).map(c=>c.text)});
+ }
+
+ let script=String(episode.script??"");
+ let approved=episode.stage==="published";
+ if(script.trim()&&!approved){
+  const {data:review,error}=await db.from("script_reviews").select("id").eq("episode_id",episode.id)
+   .eq("decision","approved").eq("reviewed_script",script).limit(1);
+  if(error)throw Error("Could not verify the script's review status.");
+  approved=!!review?.length;
+ }
+ if(!approved){
+  const {data:draft,error}=await db.from("production_jobs").select("output_text").eq("episode_id",episode.id)
+   .eq("job_type","script_draft").eq("run_mode","anthropic_text").eq("state","needs_review")
+   .eq("input_version",episode.content_version).eq("result->>quality_status","complete")
+   .order("created_at",{ascending:false}).limit(1).maybeSingle();
+  if(error)throw Error("Could not read the current script draft.");
+  script=String(draft?.output_text||script);
+ }
+ if(!script.trim())return send(req,{source:null,lines:[]});
+
+ const {data:people,error:peopleError}=await db.from("world_entities").select("name")
+  .eq("universe_id",character.universe_id).eq("kind","character");
+ if(peopleError)throw Error("Could not match speakers to characters.");
+ const lines=scriptDialogue(script,character.name,(people??[]).map(p=>p.name));
+ if(!approved)return send(req,{source:"draft",lines});
+
+ const prefix="twm-line:"+episode.id+":"+episode.content_version+":";
+ const {data:cues,error:cueError}=await db.from("app_settings").select("value")
+  .like("key",prefix+"%").eq("value->>speaker",character.id);
+ if(cueError)throw Error("Could not read saved dialogue cues.");
+ const cueLines=(cues??[]).map(c=>c.value).sort((a,b)=>a.at-b.at).map(c=>c.text)
+  .filter((text):text is string=>typeof text==="string"&&text.length<=240&&script.includes(text));
+ return send(req,{source:"approved",lines:[...new Set([...cueLines,...lines])]});
+}
+
 function profile(v:any){
  const tags=v.labels??v;
  return {...view(v),owner:v.public_owner_id??null,description:String(v.description??"").slice(0,420),
@@ -185,8 +259,21 @@ Deno.serve(async req=>{
   if(action==="roster"){
    const {data:people,error}=await db.from("world_entities").select("id,name,role,universe_id").eq("kind","character").order("name");
    if(error)throw Error("Unable to load characters");
-   const roles=people.map(p=>({...p,lines:original.filter(c=>c.who===pilotRoles[p.id]).map(c=>c.text)}));
-   return send(req,{people:roles,can_edit:editor,owner,configured:!!key});
+   const roles=(people??[]).map(p=>({...p,lines:original.filter(c=>c.who===pilotRoles[p.id]).map(c=>c.text)}));
+   const {data:episodes,error:episodeError}=await db.from("episodes")
+    .select("id,title,universe_id,stage").neq("stage","archived").order("episode_number").limit(100);
+   if(episodeError)throw Error("Unable to load audition episodes.");
+   return send(req,{people:roles,episodes,can_edit:editor,owner,configured:!!key});
+  }
+  if(action==="audition_lines"){
+   if(!editor)return send(req,{error:"Editor permission required"},403);
+   const entity=String(input.entity_id??"");
+   if(!uid.test(entity))return send(req,{error:"Select a character"},400);
+   const {data:character,error}=await db.from("world_entities").select("id,name,universe_id")
+    .eq("id",entity).eq("kind","character").maybeSingle();
+   if(error)throw Error("Could not read the character.");
+   if(!character)return send(req,{error:"Character not found"},404);
+   return await auditionLines(req,String(input.episode_id??""),character);
   }
   if(["history","casting","voices","discover","add_voice","audition","replay","assign"].includes(action)){
    const entity=String(input.entity_id??"");
