@@ -22,14 +22,16 @@ type Design={
 };
 type Asset={id:string;signed_url:string|null;status:string;asset_version:number};
 type Job={id:string;state:string;error_details:string|null;result:Record<string,unknown>|null};
+type ProfileDraft={name:string;role:string;look:string;prompt:string;direction:string};
 type Settings={
  can_edit:boolean;can_produce:boolean;can_authorize:boolean;image_ready:boolean;
  image_model:string|null;image_estimate_usd:number;
+ profile_ready?:boolean;profile_estimate_usd?:number;
  daily_estimated_usd:number;monthly_estimated_usd:number;
 };
 type ResponseData={characters?:Character[];designs?:Design[];assets?:Asset[];jobs?:Job[];
  production?:Settings;design?:Design;job?:Job;authorized?:boolean;
- asset_id?:string;review?:{decision:string};profile?:{canonical_version:number}};
+ asset_id?:string;review?:{decision:string};profile?:{canonical_version:number};draft_profile?:ProfileDraft};
 async function api(method:"GET"|"POST",body?:object):Promise<ResponseData>{
  if(!supabase)throw Error("Supabase not connected");
  const {data,error}=await supabase.functions.invoke("character-design",{method,...(body?{body}:{})});
@@ -122,6 +124,9 @@ export default function CharacterDesignStudio(){
  const generatedJob=selected?.generation_job_id?jobs.find(j=>j.id===selected.generation_job_id):null;
  const stale=Boolean(character&&selected&&selected.source_canon_version!==character.canonical_version);
  const approved=drafts.find(d=>d.status==="approved");
+ const profileEstimate=Number(settings?.profile_estimate_usd??0);
+ const defaultDirection=typeof character?.metadata?.default_art_direction==="string"?character.metadata.default_art_direction:"";
+ useEffect(()=>{setDirection(defaultDirection)},[characterId,defaultDirection]);
  useEffect(()=>{
   setLook(character?.look_notes??"");
   setSnippet(character?.prompt_snippet??"");
@@ -139,6 +144,16 @@ export default function CharacterDesignStudio(){
  }
  const isDirty=Boolean(character&&(look.trim()!==(character.look_notes??"").trim()||
    snippet.trim()!==(character.prompt_snippet??"").trim()));
+ function requestProfile(input:object,apply:(draft:ProfileDraft)=>void){
+  if(!settings?.profile_ready)return;
+  if(!window.confirm("Generate one editable text draft using the shared production budget? Estimated $"+profileEstimate.toFixed(2)+". Review and save the draft yourself. No image is generated."))return;
+  void submit("draft_profile",async()=>{
+   const result=await api("POST",{...input,action:"draft_profile",request_id:crypto.randomUUID(),estimate:profileEstimate,confirm:true});
+   if(!result.draft_profile)throw Error("The profile draft could not be loaded.");
+   apply(result.draft_profile);
+   setNotice("AI draft ready. Edit the fields and save the profile when you’re ready.");
+  });
+ }
  function saveProfile(){if(!character)return;
   void submit("save_profile",async()=>{
    const r=await api("POST",{action:"save_profile",entity_id:character.id,expected_version:character.canonical_version,
@@ -213,12 +228,32 @@ export default function CharacterDesignStudio(){
      form.closest("details")!.open=false;setNotice("Character saved. Create a design brief below to generate a reference.");
     });
    }}>
+    <p className="muted">Save the character’s identity and visual guidance here. Use the Design Workspace to generate and approve an image.</p>
+    <fieldset disabled={!!busy} style={{border:0,padding:0,margin:0}}>
     <label className="field-label">SERIES<select name="universe" required>{ws.series.map(u=><option key={u.id} value={u.id}>{u.title}</option>)}</select></label>
     <label className="field-label">NAME<input required name="name" maxLength={130}/></label>
     <label className="field-label">ROLE<input name="role" required maxLength={300} placeholder="Position or role in the story"/></label>
     <label className="field-label">APPEARANCE<textarea required name="look" minLength={8} maxLength={2600} rows={4} placeholder="Age, build, features, colors, uniform and distinctive details"/></label>
-    <label className="field-label">ART DIRECTION<textarea name="prompt" rows={2} maxLength={2200}/></label>
-    <button className="primary" disabled={!!busy}>Save private character</button>
+    <label className="field-label">IMAGE PROMPT ANCHOR<textarea name="prompt" rows={3} maxLength={2200} placeholder="Reusable visual prompt for this character"/></label>
+    <label className="field-label">ART DIRECTION<textarea name="direction" rows={2} maxLength={1200} placeholder="Rendering style, composition and model-sheet guidance"/></label>
+    {settings.can_authorize&&<><label className="field-label">CHARACTER IDEA FOR AI<textarea name="concept" maxLength={1200} rows={2} placeholder="A few story details. You can also start with a name or role above."/></label>
+     <button type="button" className="secondary" disabled={!settings.profile_ready} onClick={event=>{
+      const form=event.currentTarget.form;
+      if(!form)return;
+      const input=Object.fromEntries(new FormData(form));
+      if(![input.name,input.role,input.concept].some(value=>typeof value==="string"&&value.trim())){
+       setError("Enter a name, role, or short character idea first.");return;
+      }
+      requestProfile(input,draft=>{
+       for(const [key,value] of Object.entries(draft)){
+        const field=form.elements.namedItem(key);
+        if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement)field.value=value;
+       }
+      });
+     }}>Draft profile with AI · estimated ${profileEstimate.toFixed(2)}</button>
+     {!settings.profile_ready&&<p className="muted">AI drafting is unavailable. You can fill the fields directly.</p>}</>}
+    <button className="primary">Save private character</button>
+    </fieldset>
    </form>
   </details>}
   <div className="production-grid">
@@ -240,6 +275,10 @@ export default function CharacterDesignStudio(){
      <label className="field-label" htmlFor="character-snippet">IMAGE PROMPT ANCHOR</label>
      <textarea id="character-snippet" value={snippet} onChange={e=>setSnippet(e.target.value)}
       readOnly={!settings?.can_edit} maxLength={3500} rows={5}/>
+     {settings?.can_authorize&&<button className="secondary character-action" disabled={!!busy||!settings.profile_ready}
+      onClick={()=>requestProfile({entity_id:character.id,expected_version:character.canonical_version,look,prompt:snippet,direction},draft=>{
+       setLook(draft.look);setSnippet(draft.prompt);setDirection(draft.direction);
+      })}>Draft appearance and prompt with AI · estimated ${profileEstimate.toFixed(2)}</button>}
      {settings?.can_edit&&<><label className="field-label" htmlFor="character-profile-note">CHANGE REASON (OPTIONAL)</label>
       <input id="character-profile-note" maxLength={1000} value={profileNote}
        onChange={e=>setProfileNote(e.target.value)} placeholder="Why are we updating this character's canon?"/>
