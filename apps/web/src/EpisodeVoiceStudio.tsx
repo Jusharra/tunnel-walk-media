@@ -110,17 +110,17 @@ export default function EpisodeVoiceStudio({episodeId,episodeTitle,onRefresh}:{
  }
  if(!episodeId)return null;
  return <section className="production-panel" style={{marginBottom:22}}>
-  <p className="eyebrow">CHARACTER VOICES / CANON-LOCKED DIALOGUE</p>
-  <h2>Voice Casting & Dialogue</h2>
+  <h2>Episode dialogue</h2>
+  <p className="muted">Record or generate takes from the approved script and set when each line plays. Choose recurring character voices in Voice Studio.</p>
   <p className="muted">{episodeTitle} · {library?.disclosure||"Choose an episode with an approved script."}</p>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
-  <button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh voice library</button>
+  <button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh episode dialogue</button>
   {library&&!library.frozen&&library.can_approve&&<>
    {person?<><label className="field-label">SPEAKER<select value={person.id} onChange={e=>pick(e.target.value)}>
     {library.cast.map(p=><option key={p.id} value={p.id}>{p.name} · {p.cast?.name||"Needs casting"}</option>)}
    </select></label>
-   <details key={person.id}><summary style={{cursor:"pointer"}}>Cast or change {person.name}’s recurring voice</summary>
+   <details key={person.id}><summary style={{cursor:"pointer"}}>Recording source for {person.name}</summary>
     <VoicePicker key={person.id} person={person.id} name={person.name} changed={()=>{setRecordedClip(null);void refresh()}}/>
    </details>
    <details><summary style={{cursor:"pointer"}}>Approved script · select a line to copy it</summary>

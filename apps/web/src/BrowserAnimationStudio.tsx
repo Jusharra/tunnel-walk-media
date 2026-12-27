@@ -1,7 +1,9 @@
 import {useEffect,useRef,useState} from "react";
 import {supabase} from "./lib/supabase";
 import {workflow} from "./WorkflowClient";
-import EpisodeVoiceStudio, {voiceRequest} from "./EpisodeVoiceStudio";
+import {voiceRequest} from "./EpisodeVoiceStudio";
+import {approvedSceneClips,loadSceneClips} from "./SceneClipSequence";
+import type {Artifact} from "./WorkflowClient";
 import type {VoiceLibrary} from "./EpisodeVoiceStudio";
 import {scheduleSceneSounds,scheduleVoiceAudio} from "./EpisodeSoundDesign";
 import type {Episode} from "./lib/supabase";
@@ -141,17 +143,21 @@ function supportedFormat():{mime:string;extension:"mp4"|"webm"}|null{
   return {mime,extension:mime.startsWith("video/mp4")?"mp4":"webm"};
  return null;
 }
-export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
- const [episodeId,setEpisodeId]=useState(initialEpisode);
+export default function BrowserAnimationStudio({episode,artifacts,voiceLibrary,onBusyChange}:{
+ episode:Episode;artifacts:Artifact[];voiceLibrary:VoiceLibrary|null;onBusyChange:(busy:boolean)=>void;
+}){
+ const episodeId=episode.id;
+ const [inputMode,setInputMode]=useState<"auto"|"clips"|"stills">("auto");
+ const clipsMode=inputMode==="clips"||(inputMode==="auto"&&artifacts.some(a=>a.role==="scene_video"));
  const [panels,setPanels]=useState<Panel[]>([]);
  const [busy,setBusy]=useState("");
+ useEffect(()=>{onBusyChange(!!busy);return ()=>onBusyChange(false)},[busy,onBusyChange]);
  const [error,setError]=useState("");
  const [notice,setNotice]=useState("");
  const [progress,setProgress]=useState(0);
  const [resolution,setResolution]=useState<"preview"|"full">("full");
  const [captionsOn,setCaptionsOn]=useState(true);
  const [soundFile,setSoundFile]=useState<File|null>(null);
- const [voiceLibrary,setVoiceLibrary]=useState<VoiceLibrary|null>(null);
  const [soundEffectsOn,setSoundEffectsOn]=useState(false);
  const [soundLevel,setSoundLevel]=useState(30);
  const [voiceLevel,setVoiceLevel]=useState(100);
@@ -161,16 +167,17 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
  const [actualDuration,setActualDuration]=useState<number|null>(null);
  const [fileUrl,setFileUrl]=useState("");
  const canvasRef=useRef<HTMLCanvasElement>(null);
- useEffect(()=>{if(!episodeId&&episodes.length)
-  setEpisodeId(episodes.find(e=>e.stage==="producing"||e.stage==="qa")?.id??episodes[0].id)},[episodes,episodeId]);
  useEffect(()=>{if(!episodeId)return;let canceled=false;setPanels([]);setError("");
   void readPanels(episodeId).then(s=>{if(!canceled)setPanels(s)}).catch(e=>{if(!canceled)setError(String(e))});
   return()=>{canceled=true};
  },[episodeId]);
  useEffect(()=>()=>{if(fileUrl)URL.revokeObjectURL(fileUrl)},[fileUrl]);
- const episode=episodes.find(e=>e.id===episodeId);
- const current=panels.filter(s=>s.episode_id===episodeId&&s.episode_version===episode?.content_version);
- const ready=current.length===6&&current.every((s,i)=>s.status==="approved"&&s.shot_number===i+1&&!!s.signed_url);
+ const current=panels.filter(s=>s.episode_id===episodeId&&s.episode_version===episode.content_version);
+ const completePlan=current.length===6&&current.every((s,i)=>s.shot_number===i+1);
+ const approvedClips=approvedSceneClips(current,artifacts,episode.content_version);
+ const clipsReady=completePlan&&approvedClips.every(Boolean);
+ const stillsReady=completePlan&&current.every(s=>s.status==="approved"&&!!s.signed_url);
+ const ready=clipsMode?clipsReady:stillsReady;
  const fmt=supportedFormat();
  async function refresh(){
   setBusy("refresh");setError("");
@@ -187,12 +194,19 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
   let stream:MediaStream|null=null;let imageStream:MediaStream|null=null;let tick=0;
   let deadlineTimer:number|undefined;
   try{
-   const loaded=await fetchImages(current,episodeId);cleanup=loaded.cleanup;
    canvas.width=resolution==="full"?1080:720;
    canvas.height=resolution==="full"?1920:1280;
-   const title=episode?.title??"Episode";
-   const mixCaptions=episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?captions:current.map(x=>x.scene_title);
-   renderFrame(canvas,loaded.images,0,captionsOn,cinematicMotion,title,mixCaptions);
+   let paint:(seconds:number,dialogue?:string)=>void;
+   if(clipsMode){
+    const sequence=await loadSceneClips(episodeId,episode.content_version,current);
+    cleanup=sequence.cleanup;
+    paint=(seconds,dialogue)=>sequence.draw(canvas,seconds,captionsOn?dialogue:undefined);
+   }else{
+    const stills=await fetchImages(current,episodeId);
+    cleanup=stills.cleanup;
+    const mixCaptions=episodeId==="b9f1e123-31db-443a-a6a7-e8101bd1aae3"?captions:current.map(x=>x.scene_title);
+    paint=(seconds,dialogue)=>renderFrame(canvas,stills.images,seconds,captionsOn,cinematicMotion,episode.title,mixCaptions,dialogue);
+   }
    imageStream=canvas.captureStream(30);
    audio=new AudioContext();await audio.resume();
    const destination=audio.createMediaStreamDestination();
@@ -239,10 +253,11 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
     };
    });
    const begin=performance.now();
-   // Recording one contiguous clip avoids fragmented MP4 timeslice timestamp anomalies.
+   // Paint the first shot before the recording establishes the starting frame.
+   paint(0);
    recorder.start();
    const origin=audio.currentTime+.08;
-   if(soundEffectsOn)scheduleSceneSounds(audio,soundBus,origin);
+   if(!clipsMode&&soundEffectsOn)scheduleSceneSounds(audio,soundBus,origin);
    const placements=scheduleVoiceAudio(audio,voiceBus,decoded,origin);
    await new Promise<void>((resolve,reject)=>{
     let settled=false;
@@ -256,7 +271,8 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
       fail(Error("Keep this tab visible: the recording was interrupted before 50 seconds."));return;
      }
      const t=Math.min(totalSeconds,(now-begin)/1000);
-     renderFrame(canvas,loaded.images,t,captionsOn,cinematicMotion,title,mixCaptions,decoded.find(clip=>t>=clip.at&&t<clip.at+clip.buffer.duration)?.text);
+     try{paint(t,decoded.find(clip=>t>=clip.at&&t<clip.at+clip.buffer.duration)?.text)}
+     catch(e){fail(e instanceof Error?e:Error(String(e)));return}
      setProgress(Math.round(100*t/totalSeconds));
      if(t>=totalSeconds){complete();return}
      tick=requestAnimationFrame(frame);
@@ -277,7 +293,7 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
    setRecorded(blob);setRecordedType(fmt.extension);
    setFileUrl(old=>{if(old)URL.revokeObjectURL(old);return URL.createObjectURL(blob)});
    const overlap=placements.some((p,i)=>i>0&&p.at<placements[i-1].at+placements[i-1].duration-.02);
-   setNotice("Verified "+duration.toFixed(1)+"-second render. Original-voice mix ready with "+decoded.length+" approved character line(s) at their exact original speed and pitch. Continuous hum removed; effects "+(soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
+   setNotice("Verified "+duration.toFixed(1)+"-second render. Original-voice mix ready with "+decoded.length+" approved character line(s) at their exact original speed and pitch. Continuous hum removed; effects "+(!clipsMode&&soundEffectsOn?"mixed softly":"muted")+". "+(overlap?"Some dialogue still overlaps—review timing carefully. ":"")+(fmt.extension==="webm"?"WebM produced; release QA requires MP4.":"MP4 draft ready.")+(decoded.length<(renderVoiceLibrary?.cues.length??9)?" Missing dialogue needs review.":""));
   }catch(e){
    if(recorder?.state==="recording")recorder.stop();
    setError(e instanceof Error?e.message:String(e));
@@ -295,7 +311,7 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
    const mime=recordedType==="mp4"?"video/mp4":"video/webm";
    const init=await workflow("POST",episodeId,{action:"init_upload",episode_id:episodeId,
     role:"master_video",mime_type:mime,size_bytes:recorded.size,
-    name:(episode?.title??"Episode")+" — Clean Dialogue Mix Draft",
+    name:episode.title+(clipsMode?" — Scene Clip Assembly":" — Motion Comic Assembly"),
     source:"manual",license_note:"Browser-rendered cinematic motion-comic of owner-approved original frames and individually approved voice clips. Clean audio bus with optional original synthesized SFX; human visual/audio rights and timing QA required."});
    if(!init.upload)throw Error("Could not initialize private video upload");
    const result=await supabase.storage.from("production-private")
@@ -308,15 +324,20 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
  }
  return <section className="production-panel" data-tour="browser-animation" style={{marginBottom:22}}>
   <p className="eyebrow">BROWSER ANIMATION / NO DESKTOP SOFTWARE</p>
-  <h2>Animate & assemble an episode</h2>
-  <p className="muted">A browser-only motion-comic renderer using your six approved storyboard frames. Creates a 50-second vertical sequence with cinematic pans, zooms, transitions, chapter markers and optional captions. No AI generation API calls or third-party media credits. This is not full character-motion AI animation.</p>
-  <label className="field-label" htmlFor="browser-render-episode">APPROVED EPISODE</label>
-  <select id="browser-render-episode" disabled={!!busy} value={episodeId}
-   onChange={e=>{setEpisodeId(e.target.value);setVoiceLibrary(null);setRecorded(null);setNotice("");setProgress(0)}}>
-   {episodes.map(e=><option value={e.id} key={e.id}>EP {e.episode_number} · {e.title}</option>)}
+  <h2>Assemble episode</h2>
+  <label className="field-label" htmlFor="assembly-source">Visual source</label>
+  <select id="assembly-source" disabled={!!busy} value={clipsMode?"clips":"stills"} onChange={e=>{
+   setInputMode(e.target.value as "clips"|"stills");setRecorded(null);setFileUrl("");setNotice("");setError("");setProgress(0);
+  }}>
+   <option value="clips">Approved scene clips</option>
+   <option value="stills">Approved storyboard stills</option>
   </select>
-  <p className="muted">Current storyboard: <strong>{current.filter(s=>s.status==="approved").length} / 6 approved frames</strong>.
-   {ready?" Ready for browser rendering.":" Approve all six scenes in Storyboard Pipeline first."}</p>
+  {clipsMode?<>
+   <p className="muted"><strong>{approvedClips.filter(Boolean).length} / 6 approved scene clips</strong>.
+    {clipsReady?" Ready to assemble.":" Approve one video clip for every scene in the Private Production Library."}</p>
+   <p className="muted">The assembler plays the clips in scene order, fits them to the screenplay timing, and mixes in approved episode dialogue. Clip audio is muted.</p>
+  </>:<p className="muted"><strong>{current.filter(s=>s.status==="approved").length} / 6 approved storyboard stills</strong>.
+   {stillsReady?" Ready to assemble with camera moves and transitions.":" Approve six stills in Storyboard Pipeline."}</p>}
   <label className="field-label" htmlFor="browser-resolution">VIDEO RESOLUTION</label>
   <select id="browser-resolution" value={resolution} onChange={e=>setResolution(e.target.value as "preview"|"full")}>
    <option value="full">1080 × 1920 · release-quality size</option>
@@ -325,26 +346,26 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
    <input type="checkbox" checked={captionsOn} onChange={e=>setCaptionsOn(e.target.checked)}/> Show approved-script text captions
   </label>
-  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
+  {!clipsMode&&<label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
    <input type="checkbox" checked={cinematicMotion} onChange={e=>setCinematicMotion(e.target.checked)}/>
    Enhanced cinematic camera action (impact shake, tracking acceleration, speed trails)
-  </label>
+  </label>}
   <div className="production-message" role="region" aria-label="Clean audio mix settings">
    <strong>Clean dialogue mix · new</strong>
    <p>The original approved voice clips now play at their exact recorded speed and pitch—no time-stretching or voice filters. The continuous hum is removed. Artificial effects start muted; enable them only if they improve the scene.</p>
-   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
+   {!clipsMode&&<label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0",fontSize:13}}>
     <input type="checkbox" checked={soundEffectsOn} onChange={e=>setSoundEffectsOn(e.target.checked)}/>
     Add subtle original scene effects (optional)
-   </label>
+   </label>}
    <label className="field-label" htmlFor="voice-level">VOICE VOLUME · {voiceLevel}%</label>
    <input id="voice-level" type="range" min="40" max="100" step="5" value={voiceLevel}
     onChange={e=>setVoiceLevel(Number(e.target.value))} style={{width:"100%"}}/>
-   {soundEffectsOn&&<><label className="field-label" htmlFor="sound-level">SOUND EFFECTS VOLUME · {soundLevel}%</label>
+   {!clipsMode&&soundEffectsOn&&<><label className="field-label" htmlFor="sound-level">SOUND EFFECTS VOLUME · {soundLevel}%</label>
     <input id="sound-level" type="range" min="0" max="70" step="5" value={soundLevel}
      onChange={e=>setSoundLevel(Number(e.target.value))} style={{width:"100%"}}/></>}
   </div>
   <p className="muted">Approved dialogue lines available for the next render: <strong>{voiceLibrary?.cues.filter(c=>voiceLibrary.assets.some(a=>a.cue_key===c.key&&a.status==="approved")).length??0} / {voiceLibrary?.cues.length??0}</strong>.
-   The renderer automatically places approved character voices at screenplay timestamps. This draft can be rendered without voices for testing.</p>
+   Approved takes play at their screenplay timestamps.</p>
   <label className="field-label" htmlFor="episode-audio">OPTIONAL ADDITIONAL MUSIC / DIALOGUE TRACK</label>
   <input id="episode-audio" type="file" accept="audio/*" disabled={!!busy}
    onChange={e=>setSoundFile(e.target.files?.[0]??null)}/>
@@ -355,7 +376,7 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
   <div className="row-actions" style={{display:"flex",gap:12,flexWrap:"wrap"}}>
-   <button className="secondary" disabled={!!busy||!episodeId} onClick={()=>void refresh()}>Refresh approved frames</button>
+   <button className="secondary" disabled={!!busy||!episodeId} onClick={()=>void refresh()}>Refresh storyboard</button>
    <button className="primary" disabled={!!busy||!ready||!fmt} onClick={()=>void render()}>
     {busy==="render"?"Rendering… "+progress+"%":"Render 50-second video in browser · Free"}
    </button>
@@ -368,6 +389,5 @@ export default function BrowserAnimationStudio({episodes,initialEpisode=""}:{epi
     {busy==="upload"?"Saving private video…":"Save draft to Assets & Animation"}
    </button>
   </div>}
-  <EpisodeVoiceStudio key={episodeId} episodeId={episodeId} episodeTitle={episode?.title??"Episode"} onRefresh={setVoiceLibrary}/>
  </section>;
 }
