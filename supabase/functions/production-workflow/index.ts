@@ -145,6 +145,13 @@ async function readiness(ep:any,arts:any[],pkg:any,shots:any[]){
   blockers:pkg?.qa_status==="blocked"?(pkg.qa_report?.blockers??[]):[]
  };
 }
+function isDraftAnimation(role:string,source:string,note:string){
+ return role==="scene_video"&&source==="manual"&&[
+  "Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.",
+  "Marcus Reed’s approved portrait and jersey animated in the 3D scene using saved Astra direction.",
+ ].includes(note);
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:headers(req)});
  try{
@@ -188,6 +195,8 @@ Deno.serve(async(req:Request)=>{
    const bytes=Number(input.size_bytes),shotId=String(input.shot_id??"");
    if(!maxSize[role]||!mimes[role].includes(mime)||!Number.isSafeInteger(bytes)||bytes<512||bytes>maxSize[role])
     return reply(req,{error:"Unsupported format or file exceeds per-role upload limit"},400);
+   if(isDraftAnimation(role,safe(input.source,32)||"manual",safe(input.license_note,1000)))
+    return reply(req,{error:"Draft animation cannot be saved as episode footage."},409);
    if(role==="scene_video"){
     if(!uid.test(shotId))return reply(req,{error:"Storyboard scene required for clip uploads"},400);
     const {data:shot}=await db.from("storyboard_shots").select("id,episode_id,episode_version,status")
@@ -252,9 +261,8 @@ Deno.serve(async(req:Request)=>{
     const {data:artifact,error:lookupError}=await db.from("production_artifacts")
      .select("role,source,license_note").eq("id",artifactId).maybeSingle();
     if(lookupError)throw Error("Could not check the asset before review.");
-    if(artifact?.role==="scene_video"&&artifact.source==="manual"&&
-      artifact.license_note==="Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.")
-     return reply(req,{error:"This stand-in preview is excluded from episode assembly."},409);
+    if(artifact&&isDraftAnimation(artifact.role,artifact.source,artifact.license_note))
+     return reply(req,{error:"This draft animation is excluded from episode assembly."},409);
    }
    const {data,error}=await db.rpc("approve_production_artifact",{p_artifact_id:artifactId,
     p_actor:user.id,p_decision:decision,p_note:note||null});
