@@ -86,11 +86,16 @@ function speakerName(text:string){
 function scriptDialogue(script:string,name:string,castNames:string[]){
  const full=speakerName(name);
  const plain=full.replace(/^coach /,"");
- const first=plain.split(" ")[0];
+ const words=plain.split(" ");
  const aliases=new Set([full,plain]);
- if(first&&castNames.filter(n=>speakerName(n).replace(/^coach /,"").split(" ")[0]===first).length===1){
-  aliases.add(first);
-  if(full.startsWith("coach "))aliases.add("coach "+first);
+ if(words.length>1){
+  for(const shortName of [words[0],words[words.length-1]]){
+   const matches=castNames.filter(n=>speakerName(n).replace(/^coach /,"").split(" ").includes(shortName));
+   if(matches.length===1){
+    aliases.add(shortName);
+    if(full.startsWith("coach "))aliases.add("coach "+shortName);
+   }
+  }
  }
  const lines:string[]=[];
  for(const row of script.split(/\r?\n/)){
@@ -98,7 +103,8 @@ function scriptDialogue(script:string,name:string,castNames:string[]){
   if(/^(?:\*{1,2})?(?:END_OF_SCRIPT|CONTINUITY(?:\s+FLAGS|\s+NOTES)?\b)/i.test(heading))break;
   const match=/^(?:[-*]\s+)?(?:\*{1,2}|_{1,2})?([^:]+?):\s*(?:\*{1,2}|_{1,2})?\s*(.+)$/.exec(heading);
   if(!match||!aliases.has(speakerName(match[1].replace(/(?:\s*\([^)]*\))+\s*(?:\*{1,2}|_{1,2})?$/,""))))continue;
-  const text=match[2].trim().replace(/^\*\*(.+)\*\*$/,"$1").replace(/^(?:"(.+)"|“(.+?)”)$/,"$1$2").trim();
+  const text=match[2].trim().replace(/^\*\*(.+)\*\*$/,"$1")
+   .replace(/^(?:\([^)]*\)\s*)+/,"").replace(/^(?:"(.+)"|“(.+?)”)$/,"$1$2").trim();
   if(text&&text.length<=240)lines.push(text);
  }
  return [...new Set(lines)];
