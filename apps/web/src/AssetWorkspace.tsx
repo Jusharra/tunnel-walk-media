@@ -1,8 +1,10 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
 import {workflow,downloadJson} from "./WorkflowClient";
 import BrowserAnimationStudio from "./BrowserAnimationStudio";
+import EpisodeVoiceStudio from "./EpisodeVoiceStudio";
+import type {VoiceLibrary} from "./EpisodeVoiceStudio";
 import type {Artifact,ArtifactRole,Shot} from "./WorkflowClient";
 
 const roles:Record<ArtifactRole,string>={
@@ -10,6 +12,44 @@ const roles:Record<ArtifactRole,string>={
  audio:"Voiceover / music / sound",thumbnail:"YouTube thumbnail",other:"Supporting file"
 };
 const sources=["manual","local_ffmpeg","local_comfyui","recorded","licensed","other"] as const;
+function PrivateAssetMedia({asset}:{asset:Artifact}){
+ const [url,setUrl]=useState(""),[busy,setBusy]=useState(""),[error,setError]=useState("");
+ const video=asset.mime_type.startsWith("video/");
+ const audio=asset.mime_type.startsWith("audio/");
+ const image=asset.mime_type.startsWith("image/");
+ async function open(download=false){
+  setBusy(download?"download":"preview");setError("");
+  try{
+   const fresh=await workflow("GET",asset.episode_id);
+   const url=fresh.artifacts?.find(a=>a.id===asset.id)?.signed_url;
+   if(!url)throw Error("A private link could not be created. Refresh assets and try again.");
+   if(!download){setUrl(url);return}
+   const target=new URL(url);
+   target.searchParams.set("download","");
+   const link=document.createElement("a");
+   link.href=target.toString();link.download=asset.name;link.rel="noreferrer";
+   document.body.appendChild(link);link.click();link.remove();
+  }catch(e){setError(e instanceof Error?e.message:String(e))}
+  finally{setBusy("")}
+ }
+ function fail(){setUrl("");setError("This preview could not be played. Select Preview to request a fresh link.")}
+ return <>
+  <div className="pipeline-buttons">
+   {(video||audio||image)&&<button className="secondary" disabled={!!busy} onClick={()=>void open()}>
+    {busy==="preview"?"Loading preview…":url?"Refresh preview":"Preview"}
+   </button>}
+   <button className="secondary" disabled={!!busy} onClick={()=>void open(true)}>
+    {busy==="download"?"Preparing download…":"Download"}
+   </button>
+  </div>
+  {url&&video&&<video key={url} controls playsInline preload="metadata" src={url} onError={fail}
+   aria-label={"Preview of "+asset.name} className="pipeline-thumbnail"/>}
+  {url&&audio&&<audio key={url} controls preload="metadata" src={url} onError={fail} aria-label={"Preview of "+asset.name}/>}
+  {url&&image&&<img className="pipeline-thumbnail" src={url} alt={asset.name} onError={fail}/>}
+  {error&&<p role="alert" className="error-box">{error}</p>}
+ </>;
+}
+
 export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
  const [episodeId,setEpisodeId]=useState(initialEpisode);
  const [role,setRole]=useState<ArtifactRole>("scene_video"),[shotId,setShotId]=useState("");
@@ -21,13 +61,19 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
  const [limits,setLimits]=useState<Record<string,number>>({});
  const [busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [notes,setNotes]=useState<Record<string,string>>({});
- useEffect(()=>{if(!episodeId&&episodes.length)setEpisodeId(episodes.find(e=>e.title==="The Tryout")?.id??episodes[0].id)},[episodeId,episodes]);
+ const [voiceLibrary,setVoiceLibrary]=useState<VoiceLibrary|null>(null);
+ const [assemblyBusy,setAssemblyBusy]=useState(false);
+ const libraryRequest=useRef(0);
+ const episode=episodes.find(e=>e.id===episodeId);
+ useEffect(()=>{if(!episodeId&&episodes.length)setEpisodeId(episodes.find(e=>e.stage==="producing"||e.stage==="qa")?.id??episodes[0].id)},[episodeId,episodes]);
  async function refresh(){
   if(!episodeId)return;
+  const request=++libraryRequest.current;
   try{const r=await workflow("GET",episodeId);
+   if(request!==libraryRequest.current)return;
    setArtifacts(r.artifacts??[]);setShots(r.shots??[]);setPermissions(r.permissions??null);
    setLimits(r.upload_limits_mb??{});
-  }catch(e){setError(e instanceof Error?e.message:String(e))}
+  }catch(e){if(request===libraryRequest.current)setError(e instanceof Error?e.message:String(e))}
  }
  useEffect(()=>{void refresh()},[episodeId]);
  useEffect(()=>{if(shots.length&&!shots.some(s=>s.id===shotId))setShotId(shots[0].id)},[shots,shotId]);
@@ -82,20 +128,25 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
  return <div className="content-container pipeline-workspace">
   <div className="page-top"><div><p className="eyebrow">TUNNEL WALK / FREE-FIRST PRODUCTION</p>
    <h1>Asset & Animation Studio.</h1>
-   <p className="subtitle">Produce a motion-comic in your browser, or import original clips and audio. Review all private assets before release.</p>
+   <p className="subtitle">Review scene footage, prepare episode dialogue, and assemble an episode.</p>
   </div><button className="secondary" onClick={()=>void refresh()} disabled={Boolean(busy)}>Refresh assets</button></div>
   <div className="production-banner"><strong>BROWSER-FIRST PRODUCTION</strong>
-   <span>Built-in motion-comic renderer · local tools optional</span><span>Private storage</span>
+   <span>Scene clips or storyboard images</span><span>Private storage</span>
    <span>Human approval required</span></div>
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<div className="production-message" role="status">{notice}</div>}
-  <BrowserAnimationStudio episodes={episodes} initialEpisode={initialEpisode}/>
+  <section className="production-panel">
+   <label className="field-label" htmlFor="assets-episode">EPISODE</label>
+   <select id="assets-episode" value={episodeId} disabled={!!busy||assemblyBusy} onChange={e=>{
+    libraryRequest.current++;
+    setEpisodeId(e.target.value);setVoiceLibrary(null);setArtifacts([]);setShots([]);setShotId("");
+    setFile(null);setName("");setError("");setNotice("");
+   }}>
+    {episodes.map(e=><option key={e.id} value={e.id}>{e.episode_number}. {e.title}</option>)}
+   </select>
+  </section>
   <div className="production-grid">
    <section className="production-panel" data-tour="asset-import">
-    <p className="eyebrow">01 / SELECT EPISODE</p>
-    <select aria-label="Episode" value={episodeId} onChange={e=>{setEpisodeId(e.target.value);setError("");setNotice("")}}>
-     {episodes.map(e=><option key={e.id} value={e.id}>{e.episode_number}. {e.title}</option>)}
-    </select>
     <p className="eyebrow pipeline-section-title">02 / LOCAL ASSET IMPORT</p>
     <label className="field-label" htmlFor="asset-role">ASSET TYPE</label>
     <select id="asset-role" value={role} onChange={e=>setRole(e.target.value as ArtifactRole)}>
@@ -132,9 +183,7 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
      <strong>{a.name||roles[a.role]}</strong>
      <span>{roles[a.role]} · {a.status.replaceAll("_"," ")} · {a.source}</span>
      <small>{a.byte_size?Math.round(a.byte_size/1024)+" KB":"Upload pending"} · {a.mime_type}</small>
-     {a.signed_url&&<a href={a.signed_url} target="_blank" rel="noreferrer">Open private preview / download</a>}
-     {a.role==="audio"&&a.signed_url&&<audio controls src={a.signed_url} preload="none"/>}
-     {a.role==="thumbnail"&&a.signed_url&&<img className="pipeline-thumbnail" src={a.signed_url} alt="Thumbnail awaiting review"/>}
+     {a.asset_id&&a.status!=="pending_upload"&&<PrivateAssetMedia asset={a}/>} 
      {a.status==="review"&&permissions?.editor&&<>
       <textarea aria-label={"Review note for "+a.name} value={notes[a.id]??""}
        maxLength={2000} onChange={e=>setNotes(v=>({...v,[a.id]:e.target.value}))}
@@ -148,6 +197,11 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
     </article>)}</div>}
    </section>
   </div>
+  {episode&&<>
+   <EpisodeVoiceStudio key={"dialogue-"+episode.id} episodeId={episode.id}
+    episodeTitle={episode.title} onRefresh={setVoiceLibrary}/>
+   <BrowserAnimationStudio key={episode.id} episode={episode} artifacts={artifacts} voiceLibrary={voiceLibrary} onBusyChange={setAssemblyBusy}/>
+  </>}
   <section className="production-panel pipeline-local-guide">
    <p className="eyebrow">04 / LOCAL ANIMATION & VIDEO ASSEMBLY</p><h2>Optional offline production fallback</h2>
    <p className="muted">The browser renderer above creates a draft video without desktop installation. This offline workflow is optional for advanced edits, more motion, or browser codec limitations. It is not required to test the current episode.</p>
