@@ -270,7 +270,9 @@ function Desk({person,episodes,owner,busy,lock}:{person:Person;episodes:Audition
      {!episodeId&&<>
       <p>Pick a practice line to compare the voices before writing an episode.</p>
       <div className="vs-lines">{suggestions.map(({label,text})=>
-       <button key={label} title={text} disabled={busy} aria-pressed={text===line} onClick={()=>write(text)}>{label}</button>)}</div>
+       <button key={label} style={{display:"grid",textAlign:"left"}} disabled={busy} aria-pressed={text===line} onClick={()=>write(text)}>
+        <strong>{label}</strong><span>{text}</span>
+       </button>)}</div>
      </>}
      {scriptLoading&&<p role="status">Loading dialogue from {episode?.title}…</p>}
      {scriptError&&<p role="alert">{scriptError}</p>}
