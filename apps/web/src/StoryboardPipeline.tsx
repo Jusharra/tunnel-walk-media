@@ -2,6 +2,8 @@ import {useEffect,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
 import {downloadJson} from "./WorkflowClient";
+import {lazy,Suspense} from "react";
+const GameSceneStudio=lazy(()=>import("./GameSceneStudio"));
 
 type Shot={
  id:string;episode_id:string;episode_version:number;shot_number:number;scene_key:string;
@@ -12,7 +14,8 @@ type Shot={
  asset_id:string|null;signed_url:string|null;environment_only?:boolean;
 };
 type Production={image_ready:boolean;model:string|null;can_produce:boolean;can_approve:boolean;
- pilot_image_jobs:number;estimate_usd:number;monthly_estimated_usd:number};
+ pilot_image_jobs:number;estimate_usd:number;monthly_estimated_usd:number;
+ astra_ready?:boolean;astra_owner?:boolean;astra_estimate_usd?:number};
 type Payload={shots?:Shot[];production?:Production;prepared?:boolean;existing?:boolean;count?:number;job?:{id:string;state:string};review?:{decision:string};upload?:{id:string;path:string;token:string};resume_pending?:boolean};
 async function action(method:"GET"|"POST",body?:Record<string,unknown>){
  if(!supabase)throw Error("Backend unavailable");
@@ -26,7 +29,7 @@ async function action(method:"GET"|"POST",body?:Record<string,unknown>){
   throw Error(error.message);
  }
  if(data?.error)throw Error(data.error);
- return data as Payload;
+ return data as Payload & import("./GameSceneStudio").GameResponse;
 }
 export default function StoryboardPipeline({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
  const [episodeId,setEpisodeId]=useState(initialEpisode);
@@ -38,7 +41,6 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
  const [notice,setNotice]=useState("");
  const [reviewNote,setReviewNote]=useState("");
  const [localFile,setLocalFile]=useState<File|null>(null);
- const [sheetFile,setSheetFile]=useState<File|null>(null);
  const [sheetLayout,setSheetLayout]=useState<"columns3"|"columns2">("columns3");
  useEffect(()=>{
   if(!episodeId&&episodes.length){
@@ -105,59 +107,6 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
    }catch(e){setError(e instanceof Error?e.message:String(e))}
    finally{setBusy("")}
  }
- async function importStoryboardSheet(){
-  if(!sheetFile||!supabase||!episode)return;
-  setBusy("sheet");setError("");setNotice("");
-  let completed=0;
-  try{
-   if(episodeShots.length!==6)throw Error("Contact-sheet import requires exactly six storyboard scenes.");
-   if(episodeShots.some(s=>s.status!=="draft"||s.asset_id||s.job_id))
-    throw Error("All six scenes must be empty drafts. Existing reviewed or queued scenes will not be overwritten.");
-   if(episodeShots.some(s=>s.missing_references?.length||s.dependency_error))
-    throw Error("Some scenes still require character references. Refresh and resolve dependencies first.");
-   if(!production?.can_produce)throw Error("Production workspace permissions required.");
-   if(!["image/jpeg","image/png","image/webp"].includes(sheetFile.type))
-    throw Error("Choose a PNG, JPEG or WebP storyboard contact sheet.");
-   const bitmap=await createImageBitmap(sheetFile);
-   try{
-    const cols=sheetLayout==="columns3"?3:2,rows=6/cols;
-    if(bitmap.width<cols*180||bitmap.height<rows*180)
-     throw Error("Contact sheet is too small; use at least 180 pixels per scene.");
-    const cw=bitmap.width/cols,ch=bitmap.height/rows;
-    for(let idx=0;idx<6;idx++){
-     const row=Math.floor(idx/cols),col=idx%cols,shot=episodeShots[idx];
-     const canvas=document.createElement("canvas");
-     canvas.width=Math.floor(cw);canvas.height=Math.floor(ch);
-     const ctx=canvas.getContext("2d");
-     if(!ctx)throw Error("Browser image processing is unavailable.");
-     ctx.drawImage(bitmap,col*cw,row*ch,cw,ch,0,0,canvas.width,canvas.height);
-     const blob=await new Promise<Blob>((resolve,reject)=>{
-      canvas.toBlob(b=>b?resolve(b):reject(Error("Could not encode scene "+(idx+1))),"image/jpeg",0.92);
-     });
-     if(blob.size<512||blob.size>5000000)
-      throw Error("Frame "+(idx+1)+" must be under 5 MB after splitting.");
-     const start=await action("POST",{action:"init_manual_panel",shot_id:shot.id,
-      mime_type:"image/jpeg",size_bytes:blob.size});
-     if(!start.upload)throw Error("Private upload request not initialized for frame "+(idx+1));
-     if(!start.resume_pending){
-      if(!start.upload.token)throw Error("Private upload token not issued for frame "+(idx+1));
-      const {error:upError}=await supabase.storage.from("production-private")
-       .uploadToSignedUrl(start.upload.path,start.upload.token,blob,
-        {contentType:"image/jpeg",upsert:false});
-      if(upError)throw Error("Frame "+(idx+1)+" upload failed: "+upError.message);
-     }
-     await action("POST",{action:"complete_manual_panel",upload_id:start.upload.id});
-     completed++;
-     setNotice("Imported "+completed+" of six frames privately. No images approved or published.");
-    }
-   }finally{bitmap.close()}
-   setSheetFile(null);
-   setNotice("Six storyboard scenes imported privately for visual review. Inspect each frame and approve individually. No API image-generation charges.");
-  }catch(e){
-   setError((e instanceof Error?e.message:String(e))+
-    (completed?" "+completed+" scene(s) were saved; refresh and review before retrying.":""));
-  }finally{await refresh();setBusy("")}
- }
  function exportLocalPrompts(){
   downloadJson("tunnel-walk-storyboard-local-prompts.json",{
    schema_version:1,episode_id:episodeId,episode_title:episode?.title,
@@ -182,7 +131,7 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
  return <section data-tour="storyboard-pipeline" className="storyboard-pipeline">
   <div className="page-top"><div>
    <p className="eyebrow">TUNNEL WALK / CANON-TO-SCENE</p><h1>Storyboard Pipeline.</h1>
-   <p className="subtitle">Approved screenplay → scene briefs → character reference checks → controlled image generation → visual review.</p>
+   <p className="subtitle">Select a scene from the approved screenplay and render it for review.</p>
   </div><button className="secondary" disabled={Boolean(busy)} onClick={()=>void refresh()}>Refresh storyboard</button></div>
   <div className="production-banner">
    <strong>REFERENCE-LOCKED PRODUCTION</strong>
@@ -206,41 +155,15 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
     <button className="primary" disabled={Boolean(busy)||!episodeId||!production?.can_produce}
      onClick={prepare}>{busy==="prepare"?"Preparing…":"Prepare storyboard from approved script · Free"}</button>
     <p className="production-tip">Preparing creates a free, versioned panel for each screenplay scene. It does not render images, change the script, or approve a design.</p>
-    <div className="storyboard-manual-upload">
-     <h2 style={{margin:"8px 0 12px"}}>Import a six-panel storyboard sheet — Free</h2>
-     <p className="production-tip">STEP 1: Keep the panel arrangement at 3 columns × 2 rows for the provided six-scene sheet. STEP 2: Choose the downloaded image using the button below. STEP 3: Import all six panels for private review.</p>
-     <p className="muted">Bring in a six-scene contact sheet created in ChatGPT or another image editor. Your browser cuts it into six individual panels and saves them directly in the private Storyboard Pipeline. No desktop software needed, no paid generation request. All six frames must still be in Draft status.</p>
-     <label className="field-label" htmlFor="storyboard-sheet-layout">PANEL ARRANGEMENT</label>
-     <select id="storyboard-sheet-layout" value={sheetLayout}
-      onChange={e=>setSheetLayout(e.target.value as "columns3"|"columns2")}>
-      <option value="columns3">3 columns × 2 rows (left to right, top to bottom)</option>
-      <option value="columns2">2 columns × 3 rows (left to right, top to bottom)</option>
-     </select>
-     <div style={{border:"1px solid #4e6863",borderRadius:10,padding:16,margin:"14px 0",background:"#0c191e"}}>
-      <p className="eyebrow">STEP 2 / SELECT YOUR STORYBOARD IMAGE</p>
-      <label htmlFor="storyboard-contact-sheet-file" className="secondary" style={{
-       display:"inline-flex",alignItems:"center",justifyContent:"center",cursor:"pointer",
-       padding:"13px 20px",border:"1px solid #7caa9b",borderRadius:7,fontWeight:800
-      }}>Choose six-panel image from your computer</label>
-      <input id="storyboard-contact-sheet-file" type="file" accept="image/png,image/jpeg,image/webp"
-       aria-label="Choose six-panel storyboard image" style={{position:"absolute",width:1,height:1,opacity:0,overflow:"hidden"}}
-       onChange={e=>setSheetFile(e.target.files?.[0]??null)}/>
-      <p className="muted" aria-live="polite" style={{marginTop:12}}>
-       {sheetFile?"Selected: "+sheetFile.name:"No image selected yet. First download the six-panel image from ChatGPT, then choose that file here."}
-      </p>
-     </div>
-     <p className="eyebrow">STEP 3 / SAVE SIX FRAMES</p>
-     <button className="primary" disabled={!sheetFile||Boolean(busy)||episodeShots.length!==6||
-       episodeShots.some(s=>s.status!=="draft"||!!s.asset_id||!!s.job_id||!!s.missing_references?.length||!!s.dependency_error)}
-      onClick={()=>void importStoryboardSheet()}>
-      {busy==="sheet"?"Importing six scenes…":"Import all six panels for review · Free"}
-     </button>
-     <p className="muted">Import is private and never approves artwork automatically. Review the images against character canon and the actual approved screenplay before approving.</p>
-    </div>
-    <p className="muted">Optional offline backup (not required for contact-sheet import):</p>
-    <button className="secondary" disabled={!episodeShots.length} onClick={exportLocalPrompts}>Download local ComfyUI scene prompts · Free</button>
+    <label className="field-label" htmlFor="storyboard-sheet-layout">PANEL ARRANGEMENT</label>
+    <select id="storyboard-sheet-layout" value={sheetLayout}
+     onChange={e=>setSheetLayout(e.target.value as "columns3"|"columns2")}>
+     <option value="columns3">3 columns × 2 rows</option>
+     <option value="columns2">2 columns × 3 rows</option>
+    </select>
+    <button className="secondary" disabled={!episodeShots.length} onClick={exportLocalPrompts}>Download scene prompts</button>
     <p className="eyebrow">08 / SCENE QUEUE</p>
-    <div className="storyboard-shot-list">
+    <div className={"storyboard-shot-list storyboard-grid "+sheetLayout}>
      {!episodeShots.length?<p className="muted">No storyboard planned. Prepare the approved script to see scene-by-scene visual dependencies.</p>:
       episodeShots.map(s=><button key={s.id} type="button"
        className={"storyboard-shot-row "+(selected?.id===s.id?"active":"")}
@@ -259,9 +182,14 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
     <>
      <h2>Frame {selected.shot_number}</h2>
      <p className="muted">{selected.scene_title}</p>
+     {isCurrent&&selected.status!=="stale"&&!selected.dependency_error&&missing.length===0&&
+      <Suspense fallback={<p role="status">Loading the 3D scene workspace…</p>}>
+       <GameSceneStudio key={selected.id} shotId={selected.id} episodeId={selected.episode_id}
+        canRender={!!production?.astra_ready} canGenerate={!!production?.astra_owner}
+        estimate={production?.astra_estimate_usd??0.05} request={action}/>
+      </Suspense>}
      {selected.signed_url?<img className="storyboard-image" src={selected.signed_url}
-       alt={"Generated storyboard frame "+selected.shot_number}/>:
-      <div className="storyboard-placeholder">Storyboard image not rendered<br/><small>Free scene instructions are available below.</small></div>}
+       alt={"Generated storyboard frame "+selected.shot_number}/>:null}
      <p className="eyebrow">APPROVED CHARACTER REFERENCES</p>
      {selected.reference_characters?.length?<p className="muted">{selected.reference_characters.join(", ")}</p>:
       <p className="muted">No approved character image currently attached to this shot.</p>}

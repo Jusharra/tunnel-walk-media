@@ -3,6 +3,10 @@ const admin=createClient(Deno.env.get("SUPABASE_URL")??"",Deno.env.get("SUPABASE
  auth:{persistSession:false,autoRefreshToken:false}});
 const OPENAI_KEY=Deno.env.get("OPENAI_API_KEY")??"";
 const IMAGE_MODEL=Deno.env.get("OPENAI_IMAGE_MODEL")??"";
+const ASTRA_MODEL="gpt-6.3-astra";
+const ASTRA_ESTIMATE=0.05;
+const GAME_BEATS=["arrival","locker_banter","wrist_tape","front_office","clipboard","cliffhanger"];
+const GAME_CAMERAS=["track","push","hold"];
 const BUCKET="production-private";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const clip=(v:unknown,n:number)=>typeof v==="string"?v.trim().slice(0,n):"";
@@ -201,6 +205,30 @@ async function renderWithReferences(prompt:string,refs:Record<string,unknown>[])
  for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);
  return {bytes:out,usage:parsed.usage??null};
 }
+async function planGameScene(scene:string,refs:Record<string,unknown>[]){
+ const schema={type:"object",additionalProperties:false,required:["beat","camera","turn","energy"],
+  properties:{beat:{type:"string",enum:GAME_BEATS},camera:{type:"string",enum:GAME_CAMERAS},
+   turn:{type:"number"},energy:{type:"number"}}};
+ const response=await fetch("https://api.openai.com/v1/responses",{
+  method:"POST",headers:{"Authorization":"Bearer "+OPENAI_KEY,"Content-Type":"application/json"},
+  body:JSON.stringify({model:ASTRA_MODEL,store:false,reasoning:{effort:"low"},max_output_tokens:640,
+   instructions:"Direct one silent seven-second stylized 3D sports cutscene in our browser game stage. Pick the beat matching the script, choose track, push or hold, choose when the decisive action happens (turn in seconds, 2 to 5), and acting intensity (energy, 0 to 1). Preserve supplied cast and wardrobe. The engine implements actions for each beat. No narration or code.",
+   input:JSON.stringify({scene:clip(scene,1400),cast:refs.slice(0,3).map(x=>[x.character_name,clip(x.appearance,320)])}),
+   text:{format:{type:"json_schema",name:"game_scene",strict:true,schema}}}),
+  signal:AbortSignal.timeout(50000)
+ });
+ if(!response.ok)throw Error("Astra returned HTTP "+response.status+". Check model access and billing. No automatic retry.");
+ const body=await response.json();
+ const output=(Array.isArray(body.output)?body.output:[]).flatMap((item:{content?:unknown[]})=>Array.isArray(item.content)?item.content:[])
+  .find((item:{type?:string})=>item.type==="output_text");
+ if(body.status!=="completed"||typeof output?.text!=="string")throw Error("Astra did not return a complete scene direction.");
+ const plan=JSON.parse(output.text);
+ if(!GAME_BEATS.includes(plan?.beat)||!GAME_CAMERAS.includes(plan?.camera)||!Number.isFinite(plan?.turn)||!Number.isFinite(plan?.energy))
+  throw Error("Astra returned unsupported scene direction.");
+ return {direction:{beat:plan.beat,camera:plan.camera,turn:Math.min(5,Math.max(2,plan.turn)),
+  energy:Math.min(1,Math.max(0,plan.energy))},usage:body.usage??null};
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors(req)});
  try{
@@ -231,6 +259,7 @@ Deno.serve(async(req:Request)=>{
     }catch{return {...s,dependency_error:"Could not resolve character references",signed_url:null};}
    }));
    return send(req,{shots,production:{image_ready:imageReady,model:IMAGE_MODEL||null,
+     astra_ready:!!OPENAI_KEY&&cfg.ai_enabled===true,astra_owner:user.role==="owner",astra_estimate_usd:ASTRA_ESTIMATE,
      can_produce:canProduce,can_approve:canApprove,
      pilot_image_jobs:cfg.pilot_max_image_jobs,estimate_usd:cfg.image_estimate_usd,
      monthly_estimated_usd:cfg.monthly_estimated_usd}});
@@ -240,6 +269,55 @@ Deno.serve(async(req:Request)=>{
   let input:Record<string,unknown>;
   try{input=await req.json()}catch{return send(req,{error:"Invalid request JSON"},400)}
   const action=String(input.action??"");
+  if(action==="game_scene"||action==="direct_game_scene"){
+   const sh=await shotById(String(input.shot_id??""));
+   const ep=await freshShot(sh);
+   if(sh.status==="stale")return send(req,{error:"Choose a current storyboard scene."},409);
+   const deps=await dependencyCheck(sh);
+   if(deps.missing.length)return send(req,{error:"Approve artwork for "+deps.missing.join(", ")+" before directing this scene."},409);
+   const anchor=["astra-game-v1",sh.id,...deps.refs.map(ref=>String(ref.asset_id)).sort()].join(":");
+   const {data:prior,error:priorError}=await admin.from("production_jobs").select("id,state,result")
+    .eq("job_type","video_prompt").eq("episode_id",ep.id).eq("input_version",ep.content_version)
+    .eq("input_snapshot->>anchor",anchor).order("created_at",{ascending:false}).limit(1).maybeSingle();
+   if(priorError)throw Error("Could not load saved scene direction.");
+   async function gameResponse(direction:unknown){
+    const reference_images=await Promise.all(deps.refs.map(async ref=>{
+     const {data}=await admin.storage.from(BUCKET).createSignedUrl(String(ref.storage_path),600);
+     return {name:String(ref.character_name),url:data?.signedUrl??null,appearance:String(ref.appearance??"")};
+    }));
+    return send(req,{game_scene:{direction,reference_images,title:sh.scene_title}});
+   }
+   if(prior?.state==="completed"&&prior.result?.direction)return await gameResponse(prior.result.direction);
+   if(action==="game_scene")return await gameResponse(null);
+   if(user.role!=="owner"||input.confirm!==true)return send(req,{error:"Owner confirmation is required for Astra direction."},403);
+   if(!OPENAI_KEY||cfg.ai_enabled!==true)return send(req,{error:"Astra API access is unavailable in this workspace."},409);
+   if(prior?.state==="running"||prior?.state==="queued")return send(req,{error:"Astra is already directing this frame. Reopen it to check the result."},409);
+   const {data:job,error:jobError}=await admin.from("production_jobs").insert({
+    episode_id:ep.id,job_type:"video_prompt",run_mode:"openai_media",state:"queued",provider:"openai",model_id:ASTRA_MODEL,
+    input_version:ep.content_version,requested_by:user.id,estimated_cost_usd:ASTRA_ESTIMATE,budget_usd:ASTRA_ESTIMATE,
+    idempotency_key:anchor+":"+(prior?.id??"first"),max_attempts:1,
+    input_snapshot:{source:"astra_game_scene",shot_id:sh.id,anchor}
+   }).select("id").single();
+   if(jobError||!job)return send(req,{error:"Another direction request already owns this frame. Reopen the scene to check its status."},409);
+   const {data:claimed,error:claimError}=await admin.rpc("claim_ai_production_job",{p_job_id:job.id});
+   if(claimError||!claimed){
+    await admin.from("production_jobs").update({state:"canceled",error_details:claimError?.message??"Budget reservation unavailable."})
+     .eq("id",job.id).eq("state","queued");
+    return send(req,{error:claimError?.message??"Could not reserve the scene budget."},409);
+   }
+   try{
+    const result=await planGameScene(String(sh.script_excerpt),deps.refs);
+    const {error}=await admin.from("production_jobs").update({state:"completed",result:{direction:result.direction},
+     usage_tokens:result.usage,completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",job.id);
+    if(error)throw Error("Could not save Astra direction. Check usage before retrying.");
+    return await gameResponse(result.direction);
+   }catch(e){
+    const message=e instanceof Error?e.message:"Astra direction failed.";
+    await admin.from("production_jobs").update({state:"failed",error_details:message.slice(0,300),
+     completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",job.id).eq("state","running");
+    return send(req,{error:message},502);
+   }
+  }
   if(action==="prepare"){
    const ep=await getEpisode(String(input.episode_id??""));
    await requireApprovedScript(ep);
