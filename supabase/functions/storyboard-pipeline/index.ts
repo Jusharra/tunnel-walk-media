@@ -45,7 +45,9 @@ async function requireApprovedScript(ep:Record<string,unknown>){
  if(!["producing","qa"].includes(String(ep.stage)))throw Error("Episode is not in the production stage");
 }
 function sections(script:string){
- const matches=[...script.matchAll(/^(HOOK|SCENE\s+\d+)(?:\s*:\s*|\s+)([^\r\n]*)$/gim)];
+ const sceneMatches=[...script.matchAll(/^(HOOK|SCENE\s+\d+)(?:\s*:\s*|\s+)([^\r\n]*)$/gim)];
+ const panelMatches=sceneMatches.length?[]:[...script.matchAll(/^(PANEL[ \t]+\d+)(?:[ \t]*:?[ \t]*[^\r\n]*)$/gim)];
+ const matches=sceneMatches.length?sceneMatches:panelMatches;
  const seen=new Set<string>(),parts:Array<{key:string,title:string,body:string}>=[];
  for(let i=0;i<matches.length;i++){
   const m=matches[i];const key=m[1].toLowerCase().replace(/\s+/g,"_");
@@ -56,6 +58,19 @@ function sections(script:string){
   if(body.length>6500)body=body.slice(0,6500);
   if(body.length<25)throw Error("A storyboard scene has insufficient visual direction: "+key);
   parts.push({key,title:m[0].trim().slice(0,190),body});
+ }
+ if(panelMatches.length){
+  if(![6,8].includes(parts.length)||parts.some((part,i)=>part.key!=="panel_"+(i+1)))
+   throw Error("The saved screenplay must use six or eight consecutive numbered panels");
+  if(parts.length===6)return parts;
+  // The eight-panel format uses two adjacent beats each for the locker-room and office scenes.
+  return [[0],[1,2],[3,4],[5],[6],[7]].map(group=>{
+   const first=parts[group[0]],last=parts[group[group.length-1]];
+   return first===last?first:{
+    key:first.key+"_"+last.key,title:first.title+" / "+last.title,
+    body:group.map(i=>parts[i].title+"\n"+parts[i].body).join("\n\n").slice(0,6500)
+   };
+  });
  }
  if(!parts.some(p=>p.key==="hook")||parts.length<5||parts.length>12||
     !parts.some(p=>p.key==="scene_4"))
@@ -254,9 +269,17 @@ Deno.serve(async(req:Request)=>{
     return send(req,{error:"Use a PNG, JPEG or WebP image of 5 MB or less"},400);
    const dep=await dependencyCheck(sh);
    if(dep.missing.length)return send(req,{error:"Approve character designs before adding this storyboard frame: "+dep.missing.join(", ")},409);
-   const {data:existing}=await admin.from("storyboard_manual_uploads").select("id,status")
+   const {data:existing}=await admin.from("storyboard_manual_uploads").select("id,status,mime_type,size_bytes,storage_path,requested_by,expires_at")
     .eq("shot_id",sh.id).maybeSingle();
-   if(existing)return send(req,{error:"A manual upload already exists for this scene; review the existing upload or contact support"},409);
+   if(existing){
+    if(existing.status==="pending"&&existing.mime_type===mime&&Number(existing.size_bytes)===size&&
+       existing.requested_by===user.id&&new Date(existing.expires_at).getTime()>Date.now()){
+     const {data:uploaded}=await admin.storage.from(BUCKET).download(existing.storage_path);
+     if(uploaded&&uploaded.size===size)
+      return send(req,{upload:{id:existing.id,path:existing.storage_path,token:""},resume_pending:true});
+    }
+    return send(req,{error:"This scene has an existing upload that cannot be resumed. Refresh the pipeline and contact support if necessary."},409);
+   }
    const id=crypto.randomUUID();
    const path=sh.episode_id+"/storyboard/manual/"+sh.id+"/"+id+"."+(mime==="image/png"?"png":mime==="image/webp"?"webp":"jpg");
    const {data:sign,error:signError}=await admin.storage.from(BUCKET).createSignedUploadUrl(path);
@@ -281,9 +304,18 @@ Deno.serve(async(req:Request)=>{
    if(sh.status!=="draft"||sh.asset_id||sh.job_id)return send(req,{error:"Scene was already populated"},409);
    const dep=await dependencyCheck(sh);
    if(dep.missing.length)return send(req,{error:"Character references missing: "+dep.missing.join(", ")},409);
-   const {data:info,error:infError}=await admin.storage.from(BUCKET).info(up.storage_path);
-   const actual=Number((info as {metadata?:{size?:number}})?.metadata?.size??0);
-   if(infError||!info||actual!==up.size_bytes)return send(req,{error:"Image file missing or image size mismatch"},409);
+   // Storage .info() does not consistently expose the byte length under metadata.size.
+   // Read the private object itself instead; the upload is limited to 5 MB.
+   const {data:uploaded,error:downloadError}=await admin.storage.from(BUCKET).download(up.storage_path);
+   if(downloadError||!uploaded)return send(req,{error:"Storyboard image was not found in private storage"},409);
+   const actual=uploaded.size;
+   if(actual!==Number(up.size_bytes))return send(req,{error:"Image byte count mismatch: expected "+up.size_bytes+", received "+actual},409);
+   const signature=new Uint8Array(await uploaded.slice(0,12).arrayBuffer());
+   const png=signature[0]===137&&signature[1]===80&&signature[2]===78&&signature[3]===71;
+   const jpg=signature[0]===255&&signature[1]===216&&signature[2]===255;
+   const webp=String.fromCharCode(...signature.slice(0,4))==="RIFF"&&String.fromCharCode(...signature.slice(8,12))==="WEBP";
+   if(!((up.mime_type==="image/png"&&png)||(up.mime_type==="image/jpeg"&&jpg)||(up.mime_type==="image/webp"&&webp)))
+    return send(req,{error:"Uploaded storyboard file does not match the selected image type"},409);
    const {data:asset,error:assetError}=await admin.from("media_assets").insert({
     episode_id:ep.id,kind:"panel",storage_bucket:BUCKET,storage_path:up.storage_path,
     asset_version:ep.content_version,status:"review",
