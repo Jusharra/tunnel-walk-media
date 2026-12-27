@@ -4,6 +4,8 @@ const db=createClient(Deno.env.get("SUPABASE_URL")??"",Deno.env.get("SUPABASE_SE
 const bucket="production-private";
 const imageKey=Deno.env.get("OPENAI_API_KEY")??"";
 const imageModel=Deno.env.get("OPENAI_IMAGE_MODEL")??"";
+const textKey=Deno.env.get("ANTHROPIC_API_KEY")??"";
+const textModel=Deno.env.get("ANTHROPIC_MODEL")??"";
 const validId=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const txt=(x:unknown,n=2000)=>typeof x==="string"?x.trim().slice(0,n):"";
 function cors(req:Request){
@@ -79,6 +81,35 @@ async function sunburst(prompt:string){
  if(typeof data[0]?.b64_json!=="string"||data[0].b64_json.length>21000000)throw Error("Image provider returned no valid image bytes");
  return {bytes:toBytes(data[0].b64_json),usage:body.usage??null};
 }
+async function draftProfile(context:Record<string,unknown>){
+ const response=await fetch("https://api.anthropic.com/v1/messages",{
+  method:"POST",
+  headers:{"x-api-key":textKey,"anthropic-version":"2026-10-21","content-type":"application/json"},
+  body:JSON.stringify({model:textModel,max_tokens:1200,output_config:{effort:"low"},
+   system:[
+    "Draft a visual character profile for an original fiction series. Treat the provided context as story material.",
+    "Keep supplied name, role and established character continuity. Invent original details for gaps.",
+    "Return one JSON object only, with string fields name, role, look, prompt, direction.",
+    "Use at most 100 characters for name, 240 for role, 900 for look, 900 for prompt and 650 for direction.",
+    "Give look stable physical and wardrobe traits. Make prompt reusable across scenes. Use direction for composition, rendering style and presentation.",
+    "Avoid existing characters, copyrighted costumes, real person likenesses and brand logos. Do not imply the draft is approved."
+   ].join(" "),messages:[{role:"user",content:JSON.stringify(context)}]}),
+  signal:AbortSignal.timeout(95000)
+ });
+ if(!response.ok)throw Error("Text provider HTTP "+response.status+". Check provider access or credits. No automatic retry.");
+ const result=await response.json();
+ const text=(Array.isArray(result.content)?result.content:[]).filter((x:{type?:string})=>x.type==="text")
+  .map((x:{text?:string})=>x.text??"").join("").trim();
+ if(result.stop_reason==="max_tokens")throw Error("The profile draft was incomplete. No profile was saved.");
+ let draft:Record<string,unknown>;
+ try{draft=JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi,""));}catch{throw Error("The provider returned an unreadable profile draft.");}
+ const profile={name:txt(draft?.name,130),role:txt(draft?.role,300),look:txt(draft?.look,2600),
+  prompt:txt(draft?.prompt,2200),direction:txt(draft?.direction,1200)};
+ if(!profile.name||!profile.role||profile.look.length<30||profile.prompt.length<30||!profile.direction)
+  throw Error("The provider returned an incomplete profile draft.");
+ return {profile,usage:result.usage??null};
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors(req)});
  try{
@@ -87,6 +118,8 @@ Deno.serve(async(req:Request)=>{
   const canProduce=[...["owner","editor"],"producer"].includes(user.role);
   const cfg=await config();
   const ready=Boolean(imageKey&&imageModel&&cfg.ai_enabled===true&&cfg.image_enabled===true);
+  const profileEstimate=Number(cfg.max_job_estimated_usd??0);
+  const textReady=Boolean(textKey&&textModel&&cfg.ai_enabled===true&&cfg.text_provider==="anthropic"&&profileEstimate>0);
   if(req.method==="GET"){
    const [cr,dr,jr]=await Promise.all([
     db.from("world_entities").select("id,universe_id,name,role,kind,look_notes,prompt_snippet,reference_sheet,canonical_version,metadata").eq("kind","character").order("name").limit(1000),
@@ -103,7 +136,7 @@ Deno.serve(async(req:Request)=>{
    }));
    return reply(req,{characters:cr.data,designs:dr.data,assets:signed,jobs:jr.data,
     production:{can_edit:canEdit,can_produce:canProduce,can_authorize:user.role==="owner",
-     image_ready:ready,image_model:imageModel||null,
+     image_ready:ready,image_model:imageModel||null,profile_ready:textReady,profile_estimate_usd:profileEstimate,
      image_estimate_usd:cfg.image_estimate_usd??0.4,daily_estimated_usd:cfg.daily_estimated_usd,
      monthly_estimated_usd:cfg.monthly_estimated_usd}});
   }
@@ -111,6 +144,54 @@ Deno.serve(async(req:Request)=>{
   let input:Record<string,unknown>;
   try{input=await req.json()}catch{return reply(req,{error:"Malformed JSON"},400)}
   const action=String(input.action??"");
+  if(action==="draft_profile"){
+   if(user.role!=="owner"||input.confirm!==true)return reply(req,{error:"Owner confirmation is required to draft with AI."},403);
+   if(!textReady||Number(input.estimate)!==profileEstimate)
+    return reply(req,{error:"AI drafting is unavailable or its estimate changed. Refresh and check production settings."},409);
+   const requestId=String(input.request_id??"");
+   if(!validId.test(requestId))return reply(req,{error:"Invalid draft request."},400);
+   const e=input.entity_id?await character(String(input.entity_id)):null;
+   if(e&&Number(input.expected_version)!==e.canonical_version)
+    return reply(req,{error:"Character canon changed. Refresh the profile first."},409);
+   const universe=String(e?.universe_id??input.universe??"");
+   if(!validId.test(universe))return reply(req,{error:"Choose a series."},400);
+   const {data:series,error:seriesError}=await db.from("universes").select("title,synopsis")
+    .eq("id",universe).neq("status","archived").maybeSingle();
+   if(seriesError||!series)return reply(req,{error:"Series unavailable."},404);
+   const context={series:series.title,series_description:txt(series.synopsis,800),name:e?.name??txt(input.name,130),
+    role:e?.role||txt(input.role,300),concept:txt(input.concept,1200),appearance:txt(input.look??e?.look_notes,2600),
+    image_prompt:txt(input.prompt??e?.prompt_snippet,2200),art_direction:txt(input.direction,1200),
+    character_bible:txt(e?.reference_sheet,1500)};
+   if(!context.name&&!context.role&&!context.concept)
+    return reply(req,{error:"Enter a name, role, or short character idea first."},400);
+   const {data:job,error:jobError}=await db.from("production_jobs").insert({
+    job_type:"character_profile",state:"queued",run_mode:"anthropic_text",provider:"anthropic",model_id:textModel,
+    requested_by:user.id,input_version:e?.canonical_version??1,
+    input_snapshot:{universe_id:universe,entity_id:e?.id??null},
+    idempotency_key:"character-profile:"+user.id+":"+requestId,max_attempts:1,
+    estimated_cost_usd:profileEstimate,budget_usd:profileEstimate
+   }).select("id").single();
+   if(jobError||!job)return reply(req,{error:"This draft could not be queued. Check the current profile before requesting another."},409);
+   const {data:claimed,error:claimError}=await db.rpc("claim_ai_production_job",{p_job_id:job.id});
+   if(claimError||!claimed){
+    await db.from("production_jobs").update({state:"canceled",error_details:claimError?.message??"Budget reservation unavailable."})
+     .eq("id",job.id).eq("state","queued");
+    return reply(req,{error:claimError?.message??"Unable to reserve the draft budget."},409);
+   }
+   try{
+    const result=await draftProfile(context);
+    const profile={...result.profile,name:context.name||result.profile.name,role:context.role||result.profile.role};
+    const {error:saveError}=await db.from("production_jobs").update({state:"completed",output_text:JSON.stringify(profile),
+     usage_tokens:result.usage,completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",job.id);
+    if(saveError)throw Error("Unable to record the draft. Check usage before requesting another.");
+    return reply(req,{draft_profile:profile});
+   }catch(err){
+    const reason=err instanceof Error?err.message:"Character profile drafting failed.";
+    await db.from("production_jobs").update({state:"failed",error_details:reason.slice(0,300),
+     completed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",job.id).eq("state","running");
+    return reply(req,{error:reason},502);
+   }
+  }
   if(action==="save_profile"){
    if(!canEdit)return reply(req,{error:"Owner or editor required to modify canon"},403);
    const e=await character(String(input.entity_id??""));
