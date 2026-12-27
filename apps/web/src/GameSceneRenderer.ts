@@ -173,16 +173,21 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
  fill.position.set(1.2,2.15,-2.9);scene.add(fill);
 
  const clipboard=plan.beat==="clipboard",intro=plan.beat==="arrival";
+ const banter=plan.beat==="locker_banter",wristTape=plan.beat==="wrist_tape";
  const lead=actor(scene,office?"coach":plan.beat==="cliffhanger"?"tre":"marcus");
  lead.body.visible=!intro&&(cast.length>0||clipboard);
  const second=actor(scene,clipboard?"director":"tre");
- second.body.visible=clipboard||plan.beat==="locker_banter"||plan.beat==="wrist_tape";
+ second.body.visible=clipboard||banter||wristTape;
  const board=clipBoard(second.arms[0].hand);
  board.visible=clipboard;
  const ball=oval(second.arms[1].hand,matte(0x74412d),0,0,.095,.077,.128,.077);
  ball.visible=second.body.visible&&!clipboard;
  const tape=oval(lead.arms[0].hand,matte(0xc8c2b2),0,-.018,.05,.043,.034,.043);
- tape.visible=plan.beat==="wrist_tape"||plan.beat==="locker_banter";
+ tape.visible=wristTape||banter;
+ const strip=box(scene,matte(0xe4d5b8),0,0,0,1,.020,.007);
+ strip.visible=false;
+ const tapeLeft=new T.Vector3(),tapeRight=new T.Vector3(),tapeAxis=new T.Vector3();
+ const tapeForward=new T.Vector3(1,0,0);
  const carton=box(scene,matte(0x836751),1.22,.32,2.78,.67,.64,.57);
  carton.visible=intro;
  box(carton,matte(0x9d8461),0,.50,0,.23,.011,.96);
@@ -206,7 +211,30 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
    shoulder.rotation.z=(i===0?-1:1)*(.13-settle*.052);
    elbow.rotation.x=seated?-1.01:office?-.44:-.21;
   });
-  if(tape.visible)lead.arms[0].elbow.rotation.x-=Math.sin(t*5)*.28*(1-beat);
+  if(banter)lead.arms[0].elbow.rotation.x-=Math.sin(t*4)*.055;
+  if(wristTape){
+   const rip=ease(t,plan.turn-.11,plan.turn+.11);
+   const restart=ease(t,plan.turn+.48,plan.turn+1.35);
+   const pull=(1-rip)*.24+restart*.18+Math.sin(t*6)*.05;
+   lead.arms.forEach(({shoulder,elbow},i)=>{
+    shoulder.rotation.z=(i===0?1:-1)*(.44-pull);
+    shoulder.rotation.x=-.43-(i===0?pull:0);
+    elbow.rotation.x=-.94-(i===1?.16:0);
+   });
+   lead.arms[0].shoulder.rotation.z+=rip*(1-restart)*.36;
+   lead.chest.rotation.x=.22+Math.sin(Math.PI*rip)*.075;
+   lead.head.rotation.x=.32*(1-restart)+.05*restart;
+   lead.head.rotation.y=0;
+   lead.arms[0].hand.getWorldPosition(tapeLeft);
+   lead.arms[1].hand.getWorldPosition(tapeRight);
+   tapeAxis.subVectors(tapeRight,tapeLeft);
+   strip.visible=rip<.48||restart>.52;
+   if(tapeAxis.lengthSq()>.0001){
+    strip.position.copy(tapeLeft).addScaledVector(tapeAxis,.5);
+    strip.scale.x=tapeAxis.length();
+    strip.quaternion.setFromUnitVectors(tapeForward,tapeAxis.normalize());
+   }
+  }
   lead.legs.forEach(({hip,knee},i)=>{
    hip.rotation.x=seated?-1.26:0;
    knee.rotation.x=seated?1.35:0;
@@ -226,7 +254,22 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
    elbow.rotation.x=clipboard?(i===0?-.89:-.32):-.87-Math.sin(t*3)*.19;
   });
   board.rotation.y=-.5+gait*.08;board.rotation.z=.12+gait*.039;
-  ball.position.y=-.012+(1-Math.cos(t*3.2))*.10;
+  // Tre tosses the ball during the introduction and holds it during Marcus's reaction.
+  const tossPhase=(t/1.46)%1;
+  const tossHeight=banter?(1-ease(t,plan.turn-.52,plan.turn+.25))*.36*4*tossPhase*(1-tossPhase):0;
+  ball.position.y=-.012+tossHeight;
+  ball.rotation.z=banter?tossHeight*5:.14;
+  if(banter){
+   const taunt=ease(t,plan.turn-.16,plan.turn+.62);
+   second.head.rotation.y=-.44*taunt;
+   second.head.rotation.x=-.08*taunt;
+   second.chest.rotation.y=-.17*taunt;
+  }
+  if(wristTape){
+   second.head.rotation.y=-.23*settle;
+   second.head.rotation.z=.14*settle;
+   second.arms[1].elbow.rotation.x=-.87;
+  }
   carton.position.z=2.78-ease(t,0,3)*1.18;
 
   const travel=plan.camera==="hold"?0:plan.camera==="push" ? .52 : 1;
@@ -235,6 +278,15 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
    const follow=ease(t,.1,plan.turn+.22),focus=ease(t,plan.turn-.28,plan.turn+.92);
    camera.position.set(.40-travel*.56*follow,1.06+focus*.32,4.32-travel*1.23*follow);
    aim.set(.35*(1-focus)-1.19*focus,1.08+.26*focus,1.62-follow*.73);
+  }else if(banter){
+   const push=ease(t,0,plan.turn+.62);
+   const address=ease(t,plan.turn-.32,plan.turn+1.28);
+   camera.position.set(.16+travel*.32*push,1.61,6.90-travel*1.58*push);
+   aim.set(-.14+.78*address,1.10+.36*address,.12-.55*address);
+  }else if(wristTape){
+   const reveal=ease(t,plan.turn+.61,plan.turn+2.33);
+   camera.position.set(-1.32+1.21*reveal,3.07-1.02*reveal,1.63+.70*reveal);
+   aim.set(-1.32+2.20*reveal,.96+.71*reveal,1.07-1.60*reveal);
   }else{
    camera.position.set((office?1.85:.39)-travel*beat*.57,1.37+breath,3.95-travel*beat*.85);
    aim.set(office?-.27:intro ? .99 : -1.31,office?1.36:intro ? .45 : 1.35,intro?2.0:.72);
