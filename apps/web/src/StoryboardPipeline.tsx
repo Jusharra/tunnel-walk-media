@@ -185,8 +185,7 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
      {isCurrent&&selected.status!=="stale"&&!selected.dependency_error&&missing.length===0&&
       <Suspense fallback={<p role="status">Loading the 3D scene workspace…</p>}>
        <GameSceneStudio key={selected.id} shotId={selected.id} episodeId={selected.episode_id}
-        canRender={!!production?.astra_ready} canGenerate={!!production?.astra_owner}
-        estimate={production?.astra_estimate_usd??0.05} request={action}/>
+        request={action}/>
       </Suspense>}
      {selected.signed_url?<img className="storyboard-image" src={selected.signed_url}
        alt={"Generated storyboard frame "+selected.shot_number}/>:null}

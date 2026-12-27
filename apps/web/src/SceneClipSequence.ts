@@ -5,9 +5,14 @@ export type NumberedScene={id:string;shot_number:number;scene_title:string};
 const episodeSeconds=50;
 const sceneCount=6;
 
+export function isStandInClip(a:Artifact){
+ return a.role==="scene_video"&&a.source==="manual"&&
+  a.license_note==="Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.";
+}
+
 export function approvedSceneClips(scenes:NumberedScene[],artifacts:Artifact[],version:number){
  return scenes.map(scene=>artifacts.find(a=>a.shot_id===scene.id&&a.episode_version===version&&
-  a.role==="scene_video"&&a.status==="approved"&&a.asset_id!==null)??null);
+  a.role==="scene_video"&&a.status==="approved"&&a.asset_id!==null&&!isStandInClip(a))??null);
 }
 
 export function sceneTimings(scenes:NumberedScene[]){

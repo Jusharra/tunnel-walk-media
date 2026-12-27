@@ -3,12 +3,13 @@ import {supabase} from "./lib/supabase";
 import {workflow} from "./WorkflowClient";
 import {makeGameScene} from "./GameSceneRenderer";
 import type {GameDirection} from "./GameSceneRenderer";
+import {loadMarcusArtwork,marcusSheetAsset} from "./MarcusArtwork";
 
-type Reference={name:string;url:string|null;appearance:string};
+type Reference={name:string;url:string|null;asset_id:string};
 type Scene={title:string;direction:GameDirection|null;reference_images:Reference[]};
 export type GameResponse={game_scene?:Scene};
 type Props={
- shotId:string;episodeId:string;canRender:boolean;canGenerate:boolean;estimate:number;
+ shotId:string;episodeId:string;
  request:(method:"POST",body:Record<string,unknown>)=>Promise<GameResponse>;
 };
 
@@ -19,7 +20,7 @@ function recorderType(){
 }
 function message(error:unknown){return error instanceof Error?error.message:String(error)}
 
-export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,estimate,request}:Props){
+export default function GameSceneStudio({shotId,episodeId,request}:Props){
  const canvas=useRef<HTMLCanvasElement>(null);
  const renderer=useRef<ReturnType<typeof makeGameScene>|null>(null);
  const animation=useRef(0);
@@ -33,6 +34,9 @@ export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,
  const [video,setVideo]=useState<Blob|null>(null);
  const [url,setUrl]=useState("");
  const direction=scene?.direction;
+ const references=scene?.reference_images??[];
+ const marcus=references.length===1&&references[0].asset_id===marcusSheetAsset?references[0]:null;
+ const artworkUrl=direction?.beat==="clipboard"?marcus?.url:null;
  const type=recorderType();
 
  useEffect(()=>{
@@ -66,13 +70,16 @@ export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,
  }
 
  useEffect(()=>{
-  if(!direction||!canvas.current)return;
-  try{
-   renderer.current=makeGameScene(canvas.current,direction,scene?.reference_images.map(ref=>ref.name)??[]);
+  if(!direction||!artworkUrl)return;
+  let active=true;
+  setReady(false);
+  loadMarcusArtwork(artworkUrl).then(artwork=>{
+   if(!active||!canvas.current)return;
+   renderer.current=makeGameScene(canvas.current,direction,artwork);
    setReady(true);
-   play();
-  }catch(error){setReady(false);setError("3D playback is unavailable. "+message(error))}
+  }).catch(error=>{if(active)setError("3D playback is unavailable. "+message(error))});
   return ()=>{
+   active=false;
    cancelAnimationFrame(animation.current);
    if(recording.current?.state==="recording"){
     recording.current.onstop=null;
@@ -82,19 +89,7 @@ export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,
    renderer.current?.dispose();
    renderer.current=null;
   };
- },[direction,scene]);
-
- async function direct(){
-  if(!canRender||!canGenerate)return;
-  if(!window.confirm("Use an estimated $"+estimate.toFixed(2)+" from the shared budget to direct this scene with GPT-6.3 Astra? Playback and replay are free."))return;
-  setBusy("directing");setError("");setNotice("");
-  try{
-   const result=await request("POST",{action:"direct_game_scene",shot_id:shotId,confirm:true});
-   if(!result.game_scene?.direction)throw Error("Astra direction was not returned.");
-   setScene(result.game_scene);
-  }catch(error){setError(message(error))}
-  finally{setBusy("")}
- }
+ },[direction,artworkUrl]);
 
  function renderClip(){
   if(!canvas.current||!renderer.current||!type)return;
@@ -135,8 +130,8 @@ export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,
   try{
    const r=await workflow("POST",episodeId,{action:"init_upload",episode_id:episodeId,
     role:"scene_video",shot_id:shotId,mime_type:video.type,size_bytes:video.size,
-    name:scene.title+" · Astra 3D",source:"manual",
-    license_note:"Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay."});
+    name:scene.title+" · Marcus approved artwork",source:"manual",
+    license_note:"Marcus Reed’s approved portrait and jersey animated in the 3D scene using saved Astra direction."});
    if(!r.upload)throw Error("The portal did not return an upload slot.");
    const result=await supabase.storage.from("production-private").uploadToSignedUrl(r.upload.path,r.upload.token,video,{
     contentType:video.type,upsert:false
@@ -151,21 +146,22 @@ export default function GameSceneStudio({shotId,episodeId,canRender,canGenerate,
 
  return <section className="game-scene" aria-label="Astra 3D scene">
   <h3>Astra 3D scene</h3>
-  {!direction&&<p className="muted">Astra chooses the action and camera from the approved scene. The browser renders a seven-second vertical clip.</p>}
   {error&&<div className="error-box" role="alert">{error}</div>}
   {notice&&<p className="production-message" role="status">{notice}</p>}
-  {!direction&&canGenerate&&<button className="primary" disabled={!!busy||!canRender} onClick={()=>void direct()}>
-   {busy==="directing"?"Astra is directing…":busy==="loading"?"Loading saved direction…":"Run 3D scene with Astra"}
-  </button>}
-  {!direction&&canGenerate&&<p className="muted">{canRender?"One direction request · estimated $"+estimate.toFixed(2):"Astra API access is unavailable."}</p>}
-  {!direction&&!canGenerate&&busy==="loading"&&<p role="status">Loading saved direction…</p>}
-  {!direction&&!canGenerate&&!busy&&<p className="muted">An owner can run Astra direction for this scene.</p>}
-  {direction&&<>
+  {busy==="loading"&&<p role="status">Checking approved artwork and saved direction…</p>}
+  {!busy&&!error&&!artworkUrl&&<p className="muted">
+   {marcus&&!direction?"This frame has no saved Astra direction. No paid request was started.":
+    marcus&&direction?.beat==="clipboard"?"The approved artwork link is unavailable. Reload this frame.":
+    "Approved-character animation is unavailable for this frame."}
+  </p>}
+  {artworkUrl&&<>
+   <p className="muted">Marcus’s approved portrait and jersey move as layers in the 3D locker room. Playback and recording reuse saved direction.</p>
+   {!ready&&!error&&<p role="status">Loading Marcus’s approved artwork…</p>}
    <div className="game-scene-preview"><canvas ref={canvas} aria-label="Stylized 3D scene playback"/></div>
    <div className="row-actions">
-    <button className="secondary" disabled={!!busy||!ready} onClick={()=>play()}>Replay 3D scene</button>
+    <button className="secondary" disabled={!!busy||!ready} onClick={()=>play()}>Play Marcus’s scene · Free</button>
     {type&&<button className="primary" disabled={!!busy||!ready} onClick={renderClip}>
-     {busy==="recording"?"Rendering clip…":"Render clip · Free"}
+     {busy==="recording"?"Rendering clip…":"Record Marcus’s clip · Free"}
     </button>}
    </div>
    {!type&&<p className="muted">This browser supports playback. Clip recording needs a supported browser encoder.</p>}

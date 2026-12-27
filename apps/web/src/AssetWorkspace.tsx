@@ -1,3 +1,4 @@
+import {isStandInClip} from "./SceneClipSequence";
 import {useEffect,useRef,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
@@ -184,6 +185,7 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
      <span>{roles[a.role]} · {a.status.replaceAll("_"," ")} · {a.source}</span>
      <small>{a.byte_size?Math.round(a.byte_size/1024)+" KB":"Upload pending"} · {a.mime_type}</small>
      {a.asset_id&&a.status!=="pending_upload"&&<PrivateAssetMedia asset={a}/>} 
+     {isStandInClip(a)&&<p className="muted">Stand-in preview · excluded from episode assembly</p>}
      {a.status==="review"&&permissions?.editor&&<>
       <textarea aria-label={"Review note for "+a.name} value={notes[a.id]??""}
        maxLength={2000} onChange={e=>setNotes(v=>({...v,[a.id]:e.target.value}))}
@@ -191,7 +193,7 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
       <div className="pipeline-buttons">
        <button className="secondary danger" disabled={Boolean(busy)||(notes[a.id]??"").trim().length<10}
         onClick={()=>void review(a,"rejected")}>Reject</button>
-       <button className="primary" disabled={Boolean(busy)} onClick={()=>void review(a,"approved")}>Approve asset</button>
+       {!isStandInClip(a)&&<button className="primary" disabled={Boolean(busy)} onClick={()=>void review(a,"approved")}>Approve asset</button>}
       </div>
      </>}
     </article>)}</div>}

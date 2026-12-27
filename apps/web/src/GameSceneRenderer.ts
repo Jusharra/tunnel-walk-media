@@ -1,4 +1,5 @@
 import * as T from "three";
+import {addMarcusArtwork} from "./MarcusArtwork";
 
 export type GameDirection={
  beat:"arrival"|"locker_banter"|"wrist_tape"|"front_office"|"clipboard"|"cliffhanger";
@@ -154,7 +155,8 @@ function clipBoard(parent:T.Object3D){
  return board;
 }
 
-export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:string[]){
+export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,marcusArtwork:HTMLImageElement){
+ if(String(plan.beat)!=="clipboard")throw Error("This scene needs approved character animation before it can be rendered.");
  const scene=new T.Scene();
  scene.background=new T.Color(0x14212a);scene.fog=new T.FogExp2(0x1f3038,.074);
  const camera=new T.PerspectiveCamera(43,9/16,.08,45);
@@ -175,7 +177,7 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
  const clipboard=plan.beat==="clipboard",intro=plan.beat==="arrival";
  const banter=plan.beat==="locker_banter",wristTape=plan.beat==="wrist_tape";
  const lead=actor(scene,office?"coach":plan.beat==="cliffhanger"?"tre":"marcus");
- lead.body.visible=!intro&&(cast.length>0||clipboard);
+ addMarcusArtwork(lead.head,lead.chest,marcusArtwork);
  const second=actor(scene,clipboard?"director":"tre");
  second.body.visible=clipboard||banter||wristTape;
  const board=clipBoard(second.arms[0].hand);
@@ -204,6 +206,7 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
   lead.chest.rotation.x=.08*(1-settle)+(tape.visible ? .14 : 0);
   lead.head.rotation.y=clipboard?.36*(1-beat)-.24*beat:office ? .25*beat : -.18*beat;
   lead.head.rotation.x=(tape.visible ? .18 : 0)+settle*.12;
+  lead.head.rotation.z=-.075*beat+.032*settle;
   const blink=t>.9&&t<1.04?.13:clipboard&&t>plan.turn+.45&&t<plan.turn+.90?.1:1;
   lead.eyeGroups.forEach(o=>{o.scale.y=blink});
   lead.arms.forEach(({shoulder,elbow},i)=>{
@@ -276,7 +279,7 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
   if(clipboard){
    // Let the prop lead the frame, then use Marcus's reaction as the landing point.
    const follow=ease(t,.1,plan.turn+.22),focus=ease(t,plan.turn-.28,plan.turn+.92);
-   camera.position.set(.40-travel*.56*follow,1.06+focus*.32,4.32-travel*1.23*follow);
+   camera.position.set(.40-travel*.56*follow-.51*focus,1.06+focus*.32,4.32-travel*1.23*follow-.46*focus);
    aim.set(.35*(1-focus)-1.19*focus,1.08+.26*focus,1.62-follow*.73);
   }else if(banter){
    const push=ease(t,0,plan.turn+.62);
@@ -305,7 +308,7 @@ export function makeGameScene(canvas:HTMLCanvasElement,plan:GameDirection,cast:s
   });
   geometries.forEach(value=>value.dispose());
   materials.forEach(value=>{
-   if(value instanceof T.MeshStandardMaterial)value.map?.dispose();
+   if(value instanceof T.MeshStandardMaterial||value instanceof T.MeshBasicMaterial)value.map?.dispose();
    value.dispose();
   });
   key.shadow.map?.dispose();engine.dispose();engine.forceContextLoss();
