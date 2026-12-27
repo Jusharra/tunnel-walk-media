@@ -17,6 +17,16 @@ const letters=["A","B"];
 const empty:Filter={search:"",gender:"",age:""};
 const voiceType=(v:Voice)=>v.category==="premade"?"Built-in · ":v.library?"Shared · Paid API required · ":"";
 const library="https://elevenlabs.io/app/voice-library";
+const castingLines=[
+ {label:"Conversational",text:"Come on in. I saved you a seat. Tell me what happened from the beginning."},
+ {label:"Excited",text:"Did you catch that? For a second I thought we were out of time!"},
+ {label:"Measured",text:"Take a breath. We’ve still got one decision to make, and we can make it together."},
+];
+const fanCastingLines=[
+ {label:"Game-day excitement",text:"Get up, get up! I told you the good seats were all the way up here."},
+ {label:"Playful",text:"I’ve been in this row so long, the usher asks me where people sit."},
+ {label:"Quiet conviction",text:"I’ll yell when we get it right. I’ll still be here when we get it wrong."},
+];
 async function call<T>(action:string,entity_id?:string,params:Record<string,unknown>={}):Promise<T>{
  if(!supabase)throw Error("Sign in to use the studio.");
  const {data,error}=await supabase.functions.invoke("voice-production",{body:{action,entity_id,...params}});
@@ -86,14 +96,14 @@ function Desk({person,episodes,owner,busy,lock}:{person:Person;episodes:Audition
  const [loading,wait]=useState(true),[problem,problemSet]=useState("");
  const [slots,place]=useState<Slot[]>([null,null]);
  const [saved,save]=useState<Assignment|null>();
- const [episodeId,setEpisodeId]=useState(episodes.find(e=>e.stage==="producing"||e.stage==="qa")?.id
-  ??episodes.find(e=>e.stage!=="published")?.id??episodes[0]?.id??"");
+ const suggestions=/\b(superfan|supporter|fan)\b/i.test(person.role??"")?fanCastingLines:castingLines;
+ const [episodeId,setEpisodeId]=useState("");
  const episode=episodes.find(e=>e.id===episodeId);
  const [script,setScript]=useState<ScriptLines>();
  const [scriptError,setScriptError]=useState("");
- const [line,write]=useState(episodeId?"":person.lines[0]??"");
+ const [line,write]=useState("");
  const scriptLoading=!!episodeId&&!script&&!scriptError;
- const lines=episodeId?script?.lines??[]:person.lines;
+ const lines=script?.lines??[];
  useEffect(()=>{
   if(!episodeId)return;
   let active=true;
@@ -251,17 +261,25 @@ function Desk({person,episodes,owner,busy,lock}:{person:Person;episodes:Audition
     <section className="vs-box">
      <div className="vs-between"><h2>Compare voices</h2><Headphones size={21}/></div>
      <p>Choose A and B from the results. Use one line for both performances.</p>
-     {episodes.length>0&&<label className="vs-person">Audition episode
+     {episodes.length>0&&<label className="vs-person">Dialogue source
       <select disabled={busy} value={episodeId} onChange={e=>{
        setEpisodeId(e.target.value);setScript(undefined);setScriptError("");write("");say("");fail("");
-      }}>{episodes.map(e=><option key={e.id} value={e.id}>{e.title}</option>)}</select>
+      }}><option value="">Casting suggestions</option>
+       {episodes.map(e=><option key={e.id} value={e.id}>{e.title}</option>)}</select>
      </label>}
+     {!episodeId&&<>
+      <p>Pick a practice line to compare the voices before writing an episode.</p>
+      <div className="vs-lines">{suggestions.map(({label,text})=>
+       <button key={label} style={{display:"grid",textAlign:"left"}} disabled={busy} aria-pressed={text===line} onClick={()=>write(text)}>
+        <strong>{label}</strong><span>{text}</span>
+       </button>)}</div>
+     </>}
      {scriptLoading&&<p role="status">Loading dialogue from {episode?.title}…</p>}
      {scriptError&&<p role="alert">{scriptError}</p>}
      {script&&<p>{script.source==="approved"?"Approved script":script.source==="draft"?"Draft script · audition only":"No script available"} · {episode?.title}
       {script.source&&!lines.length&&" has no dialogue for "+name+" that fits the 240-character audition limit."}</p>}
      {lines.length>0&&<div className="vs-lines">{lines.map((l,i)=>
-      <button key={l} title={l} disabled={busy} aria-pressed={l===line} onClick={()=>write(l)}>{episode?.title??"The Tryout"} · Line {i+1}</button>)}</div>}
+      <button key={l} title={l} disabled={busy} aria-pressed={l===line} onClick={()=>write(l)}>{episode?.title} · Line {i+1}</button>)}</div>}
      <textarea aria-label="Audition dialogue" disabled={busy||scriptLoading} placeholder="Type or paste a line for this character…" rows={2} maxLength={240} value={line} onChange={e=>write(e.target.value)}/>
      <small>{line.length}/240 · {owner?"New reads use credits after confirmation. Identical saved reads replay free.":"Only the owner can generate dialogue."}</small>
     </section>
