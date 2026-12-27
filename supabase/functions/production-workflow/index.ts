@@ -247,7 +247,16 @@ Deno.serve(async(req:Request)=>{
    if(!editor)return reply(req,{error:"Owner/editor must review assets"},403);
    const decision=String(input.decision??""),note=safe(input.note,2000);
    if(!["approved","rejected"].includes(decision))return reply(req,{error:"Invalid review decision"},400);
-   const {data,error}=await db.rpc("approve_production_artifact",{p_artifact_id:String(input.artifact_id??""),
+   const artifactId=String(input.artifact_id??"");
+   if(decision==="approved"){
+    const {data:artifact,error:lookupError}=await db.from("production_artifacts")
+     .select("role,source,license_note").eq("id",artifactId).maybeSingle();
+    if(lookupError)throw Error("Could not check the asset before review.");
+    if(artifact?.role==="scene_video"&&artifact.source==="manual"&&
+      artifact.license_note==="Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.")
+     return reply(req,{error:"This stand-in preview is excluded from episode assembly."},409);
+   }
+   const {data,error}=await db.rpc("approve_production_artifact",{p_artifact_id:artifactId,
     p_actor:user.id,p_decision:decision,p_note:note||null});
    if(error)return reply(req,{error:error.message},409);
    return reply(req,{review:data});

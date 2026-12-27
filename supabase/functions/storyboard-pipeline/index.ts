@@ -283,7 +283,7 @@ Deno.serve(async(req:Request)=>{
    async function gameResponse(direction:unknown){
     const reference_images=await Promise.all(deps.refs.map(async ref=>{
      const {data}=await admin.storage.from(BUCKET).createSignedUrl(String(ref.storage_path),600);
-     return {name:String(ref.character_name),url:data?.signedUrl??null,appearance:String(ref.appearance??"")};
+     return {name:String(ref.character_name),url:data?.signedUrl??null,asset_id:String(ref.asset_id)};
     }));
     return send(req,{game_scene:{direction,reference_images,title:sh.scene_title}});
    }
