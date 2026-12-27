@@ -45,7 +45,9 @@ async function requireApprovedScript(ep:Record<string,unknown>){
  if(!["producing","qa"].includes(String(ep.stage)))throw Error("Episode is not in the production stage");
 }
 function sections(script:string){
- const matches=[...script.matchAll(/^(HOOK|SCENE\s+\d+)(?:\s*:\s*|\s+)([^\r\n]*)$/gim)];
+ const sceneMatches=[...script.matchAll(/^(HOOK|SCENE\s+\d+)(?:\s*:\s*|\s+)([^\r\n]*)$/gim)];
+ const panelMatches=sceneMatches.length?[]:[...script.matchAll(/^(PANEL[ \t]+\d+)(?:[ \t]*:?[ \t]*[^\r\n]*)$/gim)];
+ const matches=sceneMatches.length?sceneMatches:panelMatches;
  const seen=new Set<string>(),parts:Array<{key:string,title:string,body:string}>=[];
  for(let i=0;i<matches.length;i++){
   const m=matches[i];const key=m[1].toLowerCase().replace(/\s+/g,"_");
@@ -56,6 +58,19 @@ function sections(script:string){
   if(body.length>6500)body=body.slice(0,6500);
   if(body.length<25)throw Error("A storyboard scene has insufficient visual direction: "+key);
   parts.push({key,title:m[0].trim().slice(0,190),body});
+ }
+ if(panelMatches.length){
+  if(![6,8].includes(parts.length)||parts.some((part,i)=>part.key!=="panel_"+(i+1)))
+   throw Error("The saved screenplay must use six or eight consecutive numbered panels");
+  if(parts.length===6)return parts;
+  // The eight-panel format uses two adjacent beats each for the locker-room and office scenes.
+  return [[0],[1,2],[3,4],[5],[6],[7]].map(group=>{
+   const first=parts[group[0]],last=parts[group[group.length-1]];
+   return first===last?first:{
+    key:first.key+"_"+last.key,title:first.title+" / "+last.title,
+    body:group.map(i=>parts[i].title+"\n"+parts[i].body).join("\n\n").slice(0,6500)
+   };
+  });
  }
  if(!parts.some(p=>p.key==="hook")||parts.length<5||parts.length>12||
     !parts.some(p=>p.key==="scene_4"))
