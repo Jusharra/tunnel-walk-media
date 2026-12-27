@@ -201,6 +201,33 @@ Deno.serve(async(req:Request)=>{
     if(!["owner","editor","producer"].includes(who.role)) return reply(req,{error:"Production role required"},403);
     let input:Record<string,unknown>;
     try{input=await req.json();}catch{return reply(req,{error:"Invalid JSON"},400);}
+    if(input.action==="saved_screenplay"||input.action==="approve_saved_screenplay"){
+      if(!["owner","editor"].includes(who.role))
+        return reply(req,{error:"Owner or editor role required for script editorial approval"},403);
+      const id=String(input.episode_id??"");
+      if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
+        return reply(req,{error:"Choose an episode."},400);
+      if(input.action==="saved_screenplay"){
+        const {data:episode,error}=await admin.from("episodes")
+          .select("id,title,stage,content_version,script").eq("id",id).maybeSingle();
+        if(error)return reply(req,{error:"Unable to load the saved screenplay."},500);
+        if(!episode)return reply(req,{error:"Episode unavailable."},404);
+        if(episode.stage!=="producing")return reply(req,{error:"Authorize production in Episode Studio before approving a screenplay."},409);
+        if(!episode.script?.trim())return reply(req,{error:"This episode has no saved screenplay to review."},409);
+        const {data:reviews,error:reviewError}=await admin.from("script_reviews").select("id")
+          .eq("episode_id",id).eq("decision","approved").eq("reviewed_script",episode.script).limit(1);
+        if(reviewError)return reply(req,{error:"Unable to read screenplay approval status."},500);
+        return reply(req,{screenplay:{id,title:episode.title,version:episode.content_version,script:episode.script,approved:!!reviews?.length}});
+      }
+      const version=Number(input.episode_version);
+      if(!Number.isSafeInteger(version)||version<1||typeof input.script!=="string"||!input.script.trim())
+        return reply(req,{error:"Open and review the saved screenplay first."},400);
+      const {data,error}=await admin.rpc("approve_saved_screenplay",{
+        p_episode_id:id,p_version:version,p_script:input.script,p_actor:who.id
+      });
+      if(error)return reply(req,{error:error.message},409);
+      return reply(req,{review:data});
+    }
     if(input.action==="review_script"){
       if(!["owner","editor"].includes(who.role))
         return reply(req,{error:"Owner or editor role required for script editorial approval"},403);
