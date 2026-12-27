@@ -185,7 +185,7 @@ export default function AssetWorkspace({episodes,initialEpisode=""}:{episodes:Ep
      <span>{roles[a.role]} · {a.status.replaceAll("_"," ")} · {a.source}</span>
      <small>{a.byte_size?Math.round(a.byte_size/1024)+" KB":"Upload pending"} · {a.mime_type}</small>
      {a.asset_id&&a.status!=="pending_upload"&&<PrivateAssetMedia asset={a}/>} 
-     {isStandInClip(a)&&<p className="muted">Stand-in preview · excluded from episode assembly</p>}
+     {isStandInClip(a)&&<p className="muted">Draft animation · excluded from episode assembly</p>}
      {a.status==="review"&&permissions?.editor&&<>
       <textarea aria-label={"Review note for "+a.name} value={notes[a.id]??""}
        maxLength={2000} onChange={e=>setNotes(v=>({...v,[a.id]:e.target.value}))}

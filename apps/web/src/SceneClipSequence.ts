@@ -7,7 +7,10 @@ const sceneCount=6;
 
 export function isStandInClip(a:Artifact){
  return a.role==="scene_video"&&a.source==="manual"&&
-  a.license_note==="Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.";
+  [
+   "Astra scene direction and local browser rendering. Silent 3D scene based on the approved screenplay.",
+   "Marcus Reed’s approved portrait and jersey animated in the 3D scene using saved Astra direction.",
+  ].includes(a.license_note);
 }
 
 export function approvedSceneClips(scenes:NumberedScene[],artifacts:Artifact[],version:number){
