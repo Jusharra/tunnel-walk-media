@@ -1,16 +1,11 @@
-// Camp Cut Day, 0:31–0:42. Coordinates are in the approved 1536×1024 sheet.
+import {makeMarcusPose,smooth} from "./MarcusPose";
 export const CLIPBOARD_SHOT = "652a0ab6-2c42-4b96-b428-4e3032cceb45";
 export const MARCUS_ART = "cd2abc7f-bff1-4306-af86-d1b23ed76c0b";
 export const SECONDS = 11;
 
 export type ClipboardDirection = {beat:"clipboard";camera:"track"|"push"|"hold";turn:number;energy:number};
 const WIDTH=540, HEIGHT=960;
-const pose={left:1119,top:19,width:224,height:456};
-const clamp=(n:number)=>Math.max(0,Math.min(1,n));
-function ease(time:number,start:number,end:number){
- const n=clamp((time-start)/(end-start));
- return n*n*(3-2*n);
-}
+const ease=smooth;
 
 export function loadApprovedSheet(url:string){
  return new Promise<HTMLImageElement>((resolve,reject)=>{
@@ -24,52 +19,6 @@ export function loadApprovedSheet(url:string){
   image.onerror=()=>reject(Error("The approved artwork did not load. Reopen the preview to refresh its private link."));
   image.src=url;
  });
-}
-
-function surface(width:number,height:number){
- const canvas=document.createElement("canvas");
- canvas.width=width;canvas.height=height;
- const ctx=canvas.getContext("2d",{alpha:true});
- if(!ctx)throw Error("Browser canvas is unavailable.");
- return {canvas,ctx};
-}
-
-// Remove only sheet paper connected to the crop border. The three-quarter pose is
-// one continuous illustration, including the neck, shoulders, jersey and arms.
-function isolateMarcus(sheet:HTMLImageElement){
- const {width,height,left,top}=pose;
- const {canvas,ctx}=surface(width,height);
- ctx.drawImage(sheet,left,top,width,height,0,0,width,height);
- const pixels=ctx.getImageData(0,0,width,height);
- const {data}=pixels;
- const queue=new Int32Array(width*height),visited=new Uint8Array(queue.length);
- let head=0,tail=0;
- function add(x:number,y:number){
-  if(x<0||x>=width||y<0||y>=height)return;
-  const i=y*width+x;
-  if(visited[i])return;
-  visited[i]=1;
-  const k=i*4;
-  if(data[k]<149||data[k+1]<144||data[k+2]<135||data[k]-data[k+2]>35)return;
-  queue[tail++]=i;
- }
- for(let x=0;x<width;x++)add(x,0);
- for(let y=0;y<height;y++){add(0,y);add(width-1,y)}
- while(head<tail){
-  const i=queue[head++],x=i%width,y=Math.floor(i/width);
-  data[i*4+3]=0;
-  add(x-1,y);add(x+1,y);add(x,y-1);add(x,y+1);
- }
- // The area between his left arm and waist briefly encloses the paper.
- // Seed it only when it is the same neutral paper tone.
- add(17,389);
- while(head<tail){
-  const i=queue[head++],x=i%width,y=Math.floor(i/width);
-  data[i*4+3]=0;
-  add(x-1,y);add(x+1,y);add(x,y-1);add(x,y+1);
- }
- ctx.putImageData(pixels,0,0);
- return canvas;
 }
 
 function polygon(ctx:CanvasRenderingContext2D,color:string,points:number[]){
@@ -146,44 +95,25 @@ function paintClipboard(ctx:CanvasRenderingContext2D,t:number,focus:number,energ
  ctx.restore();
 }
 
-function paintMarcus(ctx:CanvasRenderingContext2D,art:HTMLCanvasElement,t:number,focus:number,turn:number,energy:number){
- const relax=ease(t,turn+.45,turn+1.77);
- const attention=ease(t,turn-1.3,turn-.24);
- const breath=Math.sin(t*1.8)*1.35;
+function paintMarcus(ctx:CanvasRenderingContext2D,art:ReturnType<typeof makeMarcusPose>,t:number,focus:number,turn:number,energy:number){
+ const look=ease(t,turn-2.55,turn-.74);
+ const gather=ease(t,turn-1.52,turn-.25)*(1-ease(t,turn+.42,turn+1.1));
+ const release=ease(t,turn+.34,turn+1.18);
+ const blink=ease(t,turn-.05,turn+.12)*(1-ease(t,turn+.55,turn+.81));
+ const pose=art.draw({look,gather:gather*(.8+energy*.25),release,blink});
  const scale=1.77+1.21*focus;
- const x=182-focus*212,y=371-focus*134+relax*13;
+ const x=182-focus*212,y=371-focus*134;
  ctx.save();
- ctx.translate(x,y);ctx.scale(scale,scale);
- ctx.shadowColor="#080e14bd";ctx.shadowBlur=14;ctx.shadowOffsetX=-9;ctx.shadowOffsetY=2;
- // Row displacement rolls the shoulders and nods the head while preserving outlines
- // across the collar. There are no separate face, jersey, or limb layers.
- for(let row=0;row<pose.height;row+=2){
-  const head=1-ease(row,47,112),chest=ease(row,100,181)*(1-ease(row,193,400));
-  const shift=head*(3.8*attention-2.3*relax)+chest*(breath-relax*1.9);
-  const stretch=1+chest*(.009*relax+.008*Math.sin(t*2.4));
-  const nod=ease(row,0,53)*(1-ease(row,68,136))*(relax*3.5-head*attention*2)*(1+energy*.21);
-  ctx.drawImage(art,0,row,pose.width,2,shift-(stretch-1)*pose.width/2,row+nod,pose.width*stretch,2.75);
-  if(row===0)ctx.shadowColor="transparent";
- }
- const shut=ease(t,turn-.07,turn+.15)*(1-ease(t,turn+.66,turn+.89));
- if(shut>.16){
-  // In this pose the far eye is almost in profile. Ink both lids into the existing face.
-  const shift=3.8*attention-2.3*relax;
-  ctx.translate(shift,relax*2.2);
-  ctx.globalAlpha=shut;
-  polygon(ctx,"#9f5d36",[108,35,112,32,122,31,129,35,126,39,116,40,110,38]);
-  line(ctx,"#3b271e",1.65,[108,36,114,38,121,37,129,34]);
-  polygon(ctx,"#96502d",[136,31,144,28,149,30,146,34,139,35]);
-  line(ctx,"#3b271e",1.25,[136,33,142,34,149,30]);
- }
+ ctx.shadowColor="#080e14ad";ctx.shadowBlur=19;ctx.shadowOffsetX=-9;
+ ctx.drawImage(pose,x-art.margin*scale,y-art.margin*scale,art.width*scale,art.height*scale);
  ctx.restore();
 }
 
 export function createClipboardScene(canvas:HTMLCanvasElement,sheet:HTMLImageElement,direction:ClipboardDirection){
- const art=isolateMarcus(sheet);
  canvas.width=WIDTH;canvas.height=HEIGHT;
  const ctx=canvas.getContext("2d",{alpha:false});
  if(!ctx)throw Error("Browser canvas is unavailable.");
+ const art=makeMarcusPose(sheet);
  const turn=direction.turn*SECONDS/7;
  const travel=direction.camera==="hold"?.12:direction.camera==="push"?.65:1;
  function draw(time:number){
@@ -208,5 +138,5 @@ export function createClipboardScene(canvas:HTMLCanvasElement,sheet:HTMLImageEle
   }
  }
  draw(0);
- return {draw};
+ return {draw,dispose:art.dispose};
 }
