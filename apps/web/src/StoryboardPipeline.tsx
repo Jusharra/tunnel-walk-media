@@ -1,7 +1,11 @@
-import {useEffect,useState} from "react";
+import {lazy,Suspense,useEffect,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
 import {downloadJson} from "./WorkflowClient";
+import {CLIPBOARD_SHOT} from "./ClipboardWebtoon";
+import type {WebtoonSceneResponse} from "./ClipboardPreview";
+
+const ClipboardPreview=lazy(()=>import("./ClipboardPreview"));
 
 type Shot={
  id:string;episode_id:string;episode_version:number;shot_number:number;scene_key:string;
@@ -27,7 +31,7 @@ async function action(method:"GET"|"POST",body?:Record<string,unknown>){
   throw Error(error.message);
  }
  if(data?.error)throw Error(data.error);
- return data as Payload;
+ return data as Payload & WebtoonSceneResponse;
 }
 export default function StoryboardPipeline({episodes,initialEpisode=""}:{episodes:Episode[];initialEpisode?:string}){
  const [episodeId,setEpisodeId]=useState(initialEpisode);
@@ -181,10 +185,12 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
      <h2>Frame {selected.shot_number}</h2>
      <p className="muted">{selected.scene_title}</p>
      {isCurrent&&selected.status!=="stale"&&!selected.dependency_error&&missing.length===0&&
-      <section className="game-scene" aria-label="Character animation">
+      (selected.id===CLIPBOARD_SHOT?<Suspense fallback={<p role="status">Loading the motion preview…</p>}>
+       <ClipboardPreview request={action}/>
+      </Suspense>:<section className="game-scene" aria-label="Character animation">
        <h3>Character animation</h3>
        <p className="muted">In-portal rendering is paused. To use a scene in the episode, review footage of the approved characters in motion in Assets &amp; Animation.</p>
-      </section>}
+      </section>)}
      {selected.signed_url?<img className="storyboard-image" src={selected.signed_url}
        alt={"Generated storyboard frame "+selected.shot_number}/>:null}
      <p className="eyebrow">APPROVED CHARACTER REFERENCES</p>
