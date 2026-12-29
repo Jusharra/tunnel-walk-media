@@ -36,6 +36,7 @@ export default function ClipboardPreview({request}:Props){
   return ()=>{
    active=false;
    cancelAnimationFrame(clock.current);
+   renderer.current?.dispose();
    renderer.current=null;
   };
  },[open,request]);
