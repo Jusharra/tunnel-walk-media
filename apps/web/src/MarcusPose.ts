@@ -1,6 +1,12 @@
 import * as T from "three";
 
-const ART={x:1119,y:19,w:224,h:456};
+const layouts={
+ marcus:{x:1119,y:19,w:224,h:456},
+ tre:{x:14,y:8,w:263,h:480},
+ della:{x:596,y:42,w:161,h:180},
+ dellaPhone:{x:762,y:225,w:157,h:184},
+};
+export type CharacterPose=keyof typeof layouts;
 const margin=42;
 const clamp=(n:number)=>Math.max(0,Math.min(1,n));
 export function smooth(t:number,start:number,end:number){
@@ -16,8 +22,8 @@ function canvas2d(width:number,height:number){
  return {canvas,ctx};
 }
 
-function isolatedPose(sheet:HTMLImageElement){
- const {w,h,x,y}=ART;
+function isolatedPose(sheet:HTMLImageElement,kind:CharacterPose){
+ const {w,h,x,y}=layouts[kind];
  const {canvas,ctx}=canvas2d(w,h);
  ctx.drawImage(sheet,x,y,w,h,0,0,w,h);
  const img=ctx.getImageData(0,0,w,h);
@@ -26,12 +32,15 @@ function isolatedPose(sheet:HTMLImageElement){
  function add(x:number,y:number){
   if(x<0||x>=w||y<0||y>=h)return;
   const i=y*w+x,k=i*4;
-  if(seen[i]||pixels[k+1]<134||pixels[k+2]<127||pixels[k]-pixels[k+2]>37)return;
+  const [r,g,b]=[pixels[k],pixels[k+1],pixels[k+2]];
+  const paper=kind==="tre"?g>110&&r<200&&Math.max(r,g,b)-Math.min(r,g,b)<30:
+   g>=134&&b>=127&&r-b<=37;
+  if(seen[i]||!paper)return;
   seen[i]=1;queue[end++]=i;
  }
  for(let x=0;x<w;x++)add(x,0);
  for(let y=0;y<h;y++){add(0,y);add(w-1,y)}
- add(17,389);
+ if(kind==="marcus")add(17,389);
  while(start<end){
   const i=queue[start++],x=i%w,y=Math.floor(i/w);
   pixels[i*4+3]=0;
@@ -62,11 +71,12 @@ const lids:Lid[]=[
 ];
 
 function closedPose(open:HTMLCanvasElement){
- const {canvas,ctx}=canvas2d(ART.w,ART.h);
+ const {width:w,height:h}=open;
+ const {canvas,ctx}=canvas2d(w,h);
  ctx.drawImage(open,0,0);
- const img=ctx.getImageData(0,0,ART.w,ART.h);
+ const img=ctx.getImageData(0,0,w,h);
  const {data}=img,source=new Uint8ClampedArray(data);
- const addr=(x:number,y:number)=>(y*ART.w+x)*4;
+ const addr=(x:number,y:number)=>(y*w+x)*4;
  for(const lid of lids){
   for(let row=0;row<lid.height;row++)for(let col=0;col<lid.width;col++){
    const u=col/(lid.width-1),v=row/(lid.height-1);
@@ -90,8 +100,9 @@ function closedPose(open:HTMLCanvasElement){
 }
 
 type Gesture={gather:number;look:number;release:number;blink:number};
-export function makeMarcusPose(sheet:HTMLImageElement){
- const art=isolatedPose(sheet),closed=closedPose(art);
+export function makeMarcusPose(sheet:HTMLImageElement,kind:CharacterPose="marcus"){
+ const ART=layouts[kind];
+ const art=isolatedPose(sheet,kind),closed=kind==="marcus"?closedPose(art):art;
  const {canvas:atlas,ctx}=canvas2d(ART.w,ART.h);
  ctx.drawImage(art,0,0);
  const texture=new T.CanvasTexture(atlas);
@@ -127,10 +138,12 @@ export function makeMarcusPose(sheet:HTMLImageElement){
   const cos=Math.cos(angle),sin=Math.sin(angle);
   for(let i=0;i<coords.count;i++){
    const x=rest[i*3],y=-rest[i*3+1];
-   const neck=1-smooth(y,73,123);
-   const upper=1-smooth(y,179,371);
-   const nearArm=(1-smooth(x,49,88))*smooth(y,112,201)*(1-smooth(y,306,440));
-   const dx=x-102,dy=y-108;
+   const short=kind==="della"||kind==="dellaPhone";
+   const nx=x*(224/ART.w),ny=short?y*(184/ART.h):y*(456/ART.h);
+   const neck=short?1-smooth(ny,104,146):1-smooth(ny,73,123);
+   const upper=short?1-smooth(ny,119,180):1-smooth(ny,179,371);
+   const nearArm=short?0:(1-smooth(nx,49,88))*smooth(ny,112,201)*(1-smooth(ny,306,440));
+   const dx=x-(short?ART.w*.58:ART.w*.455),dy=y-(short?ART.h*.75:ART.h*.237);
    const rotateX=(dx*cos-dy*sin-dx)*neck;
    const rotateY=(dx*sin+dy*cos-dy)*neck;
    const shift=(5*look-12*release)*upper;

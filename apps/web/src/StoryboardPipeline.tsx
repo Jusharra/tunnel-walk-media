@@ -2,7 +2,7 @@ import {lazy,Suspense,useEffect,useState} from "react";
 import type {Episode} from "./lib/supabase";
 import {supabase} from "./lib/supabase";
 import {downloadJson} from "./WorkflowClient";
-import {CLIPBOARD_SHOT} from "./ClipboardWebtoon";
+import {webtoonShot} from "./CampCutDayMotion";
 import type {WebtoonSceneResponse} from "./ClipboardPreview";
 
 const ClipboardPreview=lazy(()=>import("./ClipboardPreview"));
@@ -61,6 +61,7 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
  const episodeShots=shots.filter(s=>s.episode_id===episodeId&&s.episode_version===episode?.content_version)
   .sort((a,b)=>a.shot_number-b.shot_number);
  const selected=episodeShots.find(s=>s.id===selectedId)??episodeShots[0]??null;
+ const motion=selected?webtoonShot(selected.id):undefined;
  const isCurrent=selected?.episode_version===episode?.content_version;
  const missing=selected?.missing_references??[];
  const canQueue=Boolean(production?.can_produce&&production.image_ready&&selected?.status==="draft"&&
@@ -185,8 +186,9 @@ export default function StoryboardPipeline({episodes,initialEpisode=""}:{episode
      <h2>Frame {selected.shot_number}</h2>
      <p className="muted">{selected.scene_title}</p>
      {isCurrent&&selected.status!=="stale"&&!selected.dependency_error&&missing.length===0&&
-      (selected.id===CLIPBOARD_SHOT?<Suspense fallback={<p role="status">Loading the motion preview…</p>}>
-       <ClipboardPreview request={action}/>
+      (motion?<Suspense fallback={<p role="status">Loading the motion preview…</p>}>
+       <ClipboardPreview key={selected.id} shot={motion} episodeId={selected.episode_id}
+        number={selected.shot_number} title={selected.scene_title} request={action}/>
       </Suspense>:<section className="game-scene" aria-label="Character animation">
        <h3>Character animation</h3>
        <p className="muted">In-portal rendering is paused. To use a scene in the episode, review footage of the approved characters in motion in Assets &amp; Animation.</p>
