@@ -7,13 +7,13 @@ export type ClipboardDirection = {beat:"clipboard";camera:"track"|"push"|"hold";
 const WIDTH=540, HEIGHT=960;
 const ease=smooth;
 
-export function loadApprovedSheet(url:string){
+export function loadApprovedSheet(url:string,width=1536,height=1024){
  return new Promise<HTMLImageElement>((resolve,reject)=>{
   const image=new Image();
   image.crossOrigin="anonymous";
   image.onload=()=>{
-   if(image.naturalWidth!==1536||image.naturalHeight!==1024)
-    reject(Error("This preview requires the verified Marcus model sheet."));
+   if(image.naturalWidth!==width||image.naturalHeight!==height)
+    reject(Error("The approved character sheet has an unexpected layout."));
    else resolve(image);
   };
   image.onerror=()=>reject(Error("The approved artwork did not load. Reopen the preview to refresh its private link."));
@@ -21,23 +21,23 @@ export function loadApprovedSheet(url:string){
  });
 }
 
-function polygon(ctx:CanvasRenderingContext2D,color:string,points:number[]){
+export function polygon(ctx:CanvasRenderingContext2D,color:string,points:number[]){
  ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(points[0],points[1]);
  for(let i=2;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
  ctx.closePath();ctx.fill();
 }
-function line(ctx:CanvasRenderingContext2D,color:string,width:number,points:number[]){
+export function line(ctx:CanvasRenderingContext2D,color:string,width:number,points:number[]){
  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(points[0],points[1]);
  for(let i=2;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
  ctx.stroke();
 }
-function glow(ctx:CanvasRenderingContext2D,x:number,y:number,radius:number,color:string){
+export function glow(ctx:CanvasRenderingContext2D,x:number,y:number,radius:number,color:string){
  const grad=ctx.createRadialGradient(x,y,0,x,y,radius);
  grad.addColorStop(0,color);grad.addColorStop(1,"transparent");
  ctx.fillStyle=grad;ctx.fillRect(0,0,WIDTH,HEIGHT);
 }
 
-function paintLockerRoom(ctx:CanvasRenderingContext2D,focus:number,travel:number){
+export function paintLockerRoom(ctx:CanvasRenderingContext2D,focus:number,travel:number){
  const vanX=344+focus*116,vanY=378-focus*77;
  const ink="#0b131c", trim="#51717e";
  const projection=(x:number,y:number,depth:number)=>[vanX+(x-vanX)*depth,vanY+(y-vanY)*depth];
