@@ -323,7 +323,7 @@ export default function CharacterDesignStudio(){
     </div>
     {asset?.signed_url&&<a className="secondary" target="_blank" rel="noreferrer" href={asset.signed_url}>Open private image</a>}
    </div>
-   {stale&&<div className="error-box" role="alert">
+   {stale&&(selected.status==="draft"||selected.status==="review")&&<div className="error-box" role="alert">
     Character canon has changed since this design brief was created. Start a new brief before approval or paid rendering.
    </div>}
    <div className="character-detail-grid">
@@ -379,7 +379,7 @@ export default function CharacterDesignStudio(){
    {!settings?.can_authorize&&<p className="muted">Only the owner can queue and run paid images.</p>}
    {generatedJob?.state==="queued"&&<p className="production-tip">Use Generate image in the preview above to confirm the paid run.</p>}
    {ws&&<><p className="muted">Shared production estimates · Today ${ws.today.toFixed(2)} of ${ws.day.toFixed(2)} · Month ${ws.used.toFixed(2)} of ${ws.month.toFixed(2)} (UTC)</p>
-    {!funded&&<p className="error-box">Insufficient estimated budget. Wait for the limit to reset or review the shared limits below. Uploading artwork is still free.</p>}
+    {!funded&&selected?.status==="draft"&&<p className="error-box">The shared budget has too little room to generate this image. Wait for the limit to reset or review the shared limits below.</p>}
     {settings?.can_authorize&&<details><summary style={{cursor:"pointer"}}>Manage shared production limits</summary>
      <form key={ws.day+"-"+ws.month} onSubmit={ev=>{
       ev.preventDefault();const fields=new FormData(ev.currentTarget);
